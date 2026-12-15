@@ -71,7 +71,7 @@ def build(args):
     data, icons = site / 'data', site / 'icons'
     for folder in (data, icons):
         folder.mkdir(parents=True, exist_ok=True)
-    for source in ('index.html', 'app.js', 'style.css'):
+    for source in ('index.html', 'app.js', 'style.css', 'horizon.svg'):
         shutil.copyfile(Path(__file__).with_name(source), site / source)
 
     db = readonly(args.dogma)

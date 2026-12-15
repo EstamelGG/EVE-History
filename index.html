@@ -10,13 +10,20 @@
   </head>
   <body>
     <header>
-      <svg class="brand" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="2.5">
-        <path d="M4 12 22 2l18 10-18 10zM4 20l18 10 18-10M4 28l18 10 18-10" />
+      <svg class="brand" viewBox="0 0 96 22" fill="currentColor" aria-label="EVE" role="img">
+        <path
+          d="M0 0h28v4H0zm0 9h25v4H0zm0 9h28v4H0zM30 0h6l12 16L60 0h6L50 22h-4zm38 0h28v4H68zm0 9h25v4H68zm0 9h28v4H68z"
+        />
       </svg>
-      <h1>EVE 物品档案</h1>
+      <h1>物品档案</h1>
       <span class="server">TRANQUILITY</span>
       <span id="coverage"></span>
-      <button id="about">数据来源 <span>↗</span></button>
+      <button id="about">
+        <svg viewBox="0 0 20 20">
+          <circle cx="10" cy="10" r="8" />
+          <path d="M10 9v5m0-9v2" /></svg
+        >数据来源
+      </button>
     </header>
     <div id="layout">
       <aside>
@@ -25,36 +32,79 @@
             ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="10" cy="10" r="7" />
               <path d="m15 15 6 6" /></svg
-            ><input id="query" type="search" placeholder="搜索中英文名称或 Type ID" aria-label="搜索物品"
-          /></label>
+            ><input
+              id="query"
+              type="search"
+              placeholder="搜索名称或 Type ID"
+              aria-label="搜索物品"
+              autocomplete="off"
+            />
+            <kbd>/</kbd></label
+          >
           <div class="filters">
             <select id="category" aria-label="分类">
               <option value="">全部分类</option>
             </select>
-            <select id="filter" aria-label="记录筛选">
-              <option value="">全部物品</option>
-              <option value="history">有直接记录</option>
-              <option value="icons">图标有变更</option>
-              <option value="gone">仅历史收录</option>
+            <select id="group" aria-label="物品组">
+              <option value="">全部分组</option>
             </select>
           </div>
         </section>
-        <div class="listHead"><span id="count"></span><span>Type ID</span></div>
-        <div id="list"></div>
-        <footer>
-          <button id="prev" aria-label="上一页">←</button><span id="page"></span
-          ><button id="next" aria-label="下一页">→</button>
-        </footer>
+        <div class="listHead">
+          <select id="filter" aria-label="记录筛选">
+            <option value="">全部物品</option>
+            <option value="history">有直接记录</option>
+            <option value="icons">图标有变更</option>
+            <option value="gone">仅历史收录</option>
+          </select>
+          <span id="count"></span>
+          <button id="reset" title="重置筛选并定位当前物品" aria-label="重置筛选并定位当前物品">
+            <svg viewBox="0 0 20 20"><path d="M3 3v5h5M3 8a7.3 7.3 0 1 1 .6 6" /></svg>
+          </button>
+        </div>
+        <div id="list" tabindex="0" aria-label="物品目录">
+          <div id="spacer"></div>
+          <div id="results"></div>
+        </div>
       </aside>
       <main>
         <div id="hero"></div>
         <nav>
-          <button data-tab="info">当前信息</button><button data-tab="history">变更历史</button
-          ><button data-tab="compare">版本对比</button>
+          <button data-tab="info">
+            <svg viewBox="0 0 20 20">
+              <path d="m10 1 8 4.5v9L10 19l-8-4.5v-9zM2 5.5l8 4.6 8-4.6M10 10v9" /></svg
+            >当前信息
+          </button>
+          <button data-tab="history">
+            <svg viewBox="0 0 20 20"><path d="M2 3v5h5M2 8a8 8 0 1 1 1 6M10 5v5l3 2" /></svg>变更历史<span
+              id="versions"
+            ></span>
+          </button>
+          <button data-tab="compare">
+            <svg viewBox="0 0 20 20"><path d="M2 6h15l-4-4M18 14H3l4 4" /></svg>版本对比
+          </button>
+          <span id="currentBuild"></span>
         </nav>
         <article id="content">加载物品资料…</article>
       </main>
     </div>
+    <dialog id="versionsDialog" aria-labelledby="pickTitle">
+      <form method="dialog">
+        <h3 id="pickTitle"></h3>
+        <button aria-label="关闭">×</button>
+      </form>
+      <input
+        type="search"
+        id="versionQuery"
+        placeholder="输入 Build 或日期，如 2025-11"
+        aria-label="查找版本"
+        autocomplete="off"
+      />
+      <div class="scope">
+        <label><input type="checkbox" id="related" /> 仅相关版本及前一版</label><span>时间 · UTC</span>
+      </div>
+      <div id="choices"></div>
+    </dialog>
     <dialog id="help">
       <form method="dialog"><button>关闭</button></form>
       <h2>数据来源与范围</h2>

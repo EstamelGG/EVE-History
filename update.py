@@ -79,7 +79,7 @@ def plan():
     if paths['db'] != f"{int(paths['build'])}.{int(paths['patch'])}.sqlite.lzfse":
         raise ValueError('Unexpected Shipyard database path')
     source = sha256()
-    for pattern in ('*.py', '*.html', '*.css', '*.js', 'requirements.txt'):
+    for pattern in ('*.py', '*.html', '*.css', '*.js', '*.svg', 'requirements.txt'):
         for file in sorted(ROOT.glob(pattern)):
             source.update(sha256(file.read_bytes()).digest())
     inputs = dict(tranquility=sha256(json.dumps(pages, sort_keys=True).encode()).hexdigest(),
