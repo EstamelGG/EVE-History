@@ -29,13 +29,42 @@ jobs:
           python-version: '3.12'
       - id: pages
         uses: actions/configure-pages@v5
+      - run: python -m pip install -r requirements.txt
       - id: history
-        name: Check Tranquility and build the site if needed
+        name: Check published inputs and pin upstream versions
         env:
           SITE_URL: ${{ steps.pages.outputs.base_url }}
-        run: |
-          python -m pip install -r requirements.txt
-          python update.py --site-url "$SITE_URL" --output _site
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python update.py --site-url "$SITE_URL" --plan "$RUNNER_TEMP/history.json"
+      - if: steps.history.outputs.changed == 'true'
+        uses: actions/cache@v5
+        with:
+          path: .cache/history
+          key: history-${{ hashFiles('hoboleaks.py') }}-${{ steps.history.outputs.history }}
+          restore-keys: history-${{ hashFiles('hoboleaks.py') }}-
+      - if: steps.history.outputs.changed == 'true'
+        uses: actions/cache@v5
+        with:
+          path: .cache/${{ steps.history.outputs.dogma }}
+          key: dogma-${{ steps.history.outputs.dogma }}
+      - if: steps.history.outputs.changed == 'true'
+        uses: actions/cache@v5
+        with:
+          path: .cache/${{ steps.history.outputs.icons }}
+          key: icons-${{ steps.history.outputs.icons }}
+      - if: steps.history.outputs.changed == 'true'
+        uses: actions/cache@v5
+        with:
+          path: .cache/${{ steps.history.outputs.official }}
+          key: official-${{ steps.history.outputs.official }}
+      - if: steps.history.outputs.changed == 'true'
+        uses: actions/cache@v5
+        with:
+          path: .cache/${{ steps.history.outputs.paths }}
+          key: paths-${{ steps.history.outputs.paths }}
+      - if: steps.history.outputs.changed == 'true'
+        name: Parse changed patches and generate complete site
+        run: python update.py --plan "$RUNNER_TEMP/history.json" --output _site
       - if: steps.history.outputs.changed == 'true'
         uses: actions/upload-pages-artifact@v4
         with:

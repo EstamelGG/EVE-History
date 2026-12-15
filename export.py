@@ -1,5 +1,4 @@
 """Package a file:// application. Only hoboleaks.py supplies historical observations."""
-import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from bisect import bisect_right
@@ -12,6 +11,7 @@ import shutil
 import sqlite3
 from urllib.request import urlopen
 from zipfile import ZipFile
+import zlib
 
 
 def write_script(path, name, payload):
@@ -24,32 +24,30 @@ def write_script(path, name, payload):
 def rows(path):
     with path.open(encoding='utf8') as stream:
         for line in stream:
-            record = json.loads(line)
-            if '_key' in record:
-                record['typeID' if path.stem == 'types' else 'graphicID'] = record.pop('_key')
-            yield record
+            yield json.loads(line)
 
 
 def readonly(path):
     return sqlite3.connect(path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)
 
 
-def historical_icon(folder, resource):
+def historical_icon(cache, folder, resource):
     md5 = resource.split('_')[1]
-    target = folder / (md5 + '.png')
-    if target.exists() and hashlib.md5(target.read_bytes()).hexdigest() == md5:
-        return resource
-    try:
-        with urlopen('https://resources.eveonline.com/' + resource, timeout=10) as response:
-            data = response.read(2**20)
-        if data.startswith(b'\x1f\x8b'):
-            data = gzip.decompress(data)
-        if data.startswith(b'\x89PNG') and hashlib.md5(data).hexdigest() == md5:
-            target.write_bytes(data)
-            return resource
-    except (OSError, EOFError):
-        pass
-    return None
+    target = cache / (md5 + '.png')
+    data = target.read_bytes() if target.is_file() else None
+    if not data or hashlib.md5(data).hexdigest() != md5:
+        try:
+            with urlopen('https://resources.eveonline.com/' + resource, timeout=10) as response:
+                data = response.read(2**20)
+            if data.startswith(b'\x1f\x8b'):
+                data = gzip.decompress(data)
+        except (OSError, EOFError, zlib.error):
+            return None
+        if not data.startswith(b'\x89PNG') or hashlib.md5(data).hexdigest() != md5:
+            return None
+        target.write_bytes(data)
+    (folder / target.name).write_bytes(data)
+    return resource
 
 
 def observed_files(events, entries):
@@ -65,22 +63,21 @@ def observed_files(events, entries):
     return matches
 
 
-def build(args):
-    patches, changes, files, names = json.load(gzip.open(args.archive))
-    site = args.output
+def build(timeline, state, site, work, icon_zip, icon_cache):
+    patches, changes, files, names = timeline
     data, icons = site / 'data', site / 'icons'
     for folder in (data, icons):
         folder.mkdir(parents=True, exist_ok=True)
     for source in ('index.html', 'app.js', 'style.css', 'horizon.svg'):
         shutil.copyfile(Path(__file__).with_name(source), site / source)
 
-    db = readonly(args.dogma)
+    db = readonly(work / 'db/item_db.sqlite')
     categories = {-1: '仅历史'}
     groups = {-1: '未归类'}
     items = {}
     attrs = defaultdict(list)
     labels = {}
-    with ZipFile(args.icons) as images:
+    with ZipFile(icon_zip) as images:
         copied = set()
         for tid, zh, en, cat, category, gid, group, filename in db.execute(
                 'SELECT type_id,zh_name,en_name,categoryID,category_zh_name,groupID,group_zh_name,icon_filename FROM types'):
@@ -97,23 +94,24 @@ def build(args):
     for tid, aid, value in db.execute('SELECT type_id,attribute_id,value FROM typeAttributes ORDER BY attribute_id'):
         if aid in labels:
             attrs[tid].append([aid, value])
+    db.close()
     sources = defaultdict(set)
-    catalog = readonly(args.paths)
-    path_build = args.path_build or args.build
-    if catalog.execute('PRAGMA application_id').fetchone()[0] != path_build:
+    catalog = readonly(work / 'catalog.sqlite')
+    if catalog.execute('PRAGMA application_id').fetchone()[0] != state['pathBuild']:
         raise ValueError('Appearance catalog does not match its manifest')
     for tid, path in catalog.execute('''SELECT typeID,path FROM appearanceHistory
             JOIN appearanceFiles USING(snapshotID) JOIN archivedFiles USING(fileID)
             WHERE build = (SELECT MAX(h.build) FROM appearanceHistory h WHERE h.typeID=appearanceHistory.typeID)
             AND (path LIKE '%.gr2' OR path LIKE '%.dds' OR path LIKE '%.png')'''):
         sources[tid].add(path.lower().removeprefix('res:/'))
-    graphics = {row['graphicID']: row['iconFolder'].lower().removeprefix('res:/').rstrip('/')
-                for row in rows(args.sde / 'graphics.jsonl') if row.get('iconFolder')}
+    catalog.close()
+    graphics = {row['_key']: row['iconFolder'].lower().removeprefix('res:/').rstrip('/')
+                for row in rows(work / 'graphics.jsonl') if row.get('iconFolder')}
     details = {}
     fields = ('mass', 'volume', 'capacity', 'packagedVolume', 'radius', 'portionSize',
               'basePrice', 'techLevel', 'metaLevel', 'graphicID', 'iconID', 'marketGroupID', 'published')
-    for row in rows(args.sde / 'types.jsonl'):
-        tid, graphic = row['typeID'], row.get('graphicID')
+    for row in rows(work / 'types.jsonl'):
+        tid, graphic = row['_key'], row.get('graphicID')
         if graphic in graphics:
             candidate = graphics[graphic] + '/' + str(graphic) + '_64.png'
             if candidate in files:
@@ -124,14 +122,14 @@ def build(args):
     if set(details) != set(items):
         raise ValueError('Current SDE and dogma catalog disagree')
     current = len(items)
-    for key, events in changes.items():
-        if events and int(key) not in items:
-            items[int(key)] = [int(key), '', names.get(key, ''), -1, -1, None]
+    for tid, events in changes.items():
+        if events and tid not in items:
+            items[tid] = [tid, '', names.get(tid, ''), -1, -1, None]
 
     resources, path_ids, examples = [], {}, set()
     parts = defaultdict(dict)
     for tid, item in sorted(items.items()):
-        events = changes.get(str(tid), [])
+        events = changes.get(tid, [])
         paths = []
         direct = {event[0] for event in events}
         icon_change = any(event[2] == 'iconID' and event[3] for event in events)
@@ -144,29 +142,21 @@ def build(args):
                 continue
             if path not in path_ids:
                 path_ids[path] = len(resources)
-                resources.append([path, files[path]])
+                resources.append([path, entries])
             paths.append([path_ids[path], visible] if len(visible) != len(entries) else [path_ids[path]])
             if path.endswith('_64.png'):
                 icon_change |= any(bool(entries[pos][1]) for pos in visible)
                 if tid in (23911, 23913, 23915, 24483, 601, 587, 670, 638):
-                    examples.update(value for event in files[path] for value in event[1:3] if value)
+                    examples.update(value for event in entries for value in event[1:3] if value)
         item.extend([len(direct), int(icon_change)])
         parts[tid // 500][tid] = [*details.get(tid, ['', {}]), attrs[tid], events, paths]
     for part, payload in parts.items():
         write_script(data / f'{part}.js', f'window.parts[{part}]', payload)
+    icon_cache.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(6) as pool:
-        cached = list(filter(None, pool.map(lambda resource: historical_icon(icons, resource), sorted(examples))))
+        cached = list(filter(None, pool.map(lambda resource: historical_icon(icon_cache, icons, resource), sorted(examples))))
     write_script(data / 'catalog.js', 'window.archive', dict(
         patches=patches, categories=categories, groups=groups, labels=labels, items=list(items.values()),
-        resources=resources, cached=cached, current=current, build=args.build, pathBuild=path_build))
+        resources=resources, cached=cached, current=current, build=state['build'], pathBuild=state['pathBuild']))
     print('current', current, 'total', len(items), 'changes', sum(map(len, changes.values())),
           'linked paths', len(resources), 'local historical icons', len(cached), 'of', len(examples))
-
-
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser()
-    for param in ('archive', 'dogma', 'icons', 'paths', 'sde', 'output'):
-        parser.add_argument('--' + param, type=Path, required=True)
-    parser.add_argument('--build', required=True, type=int)
-    parser.add_argument('--path-build', type=int)
-    build(parser.parse_args())

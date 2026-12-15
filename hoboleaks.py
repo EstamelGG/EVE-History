@@ -1,11 +1,7 @@
 """Extract directly attributed type changes and exact file observations from TQ patch pages."""
 from collections import defaultdict
 from datetime import datetime, timedelta
-import gzip
-import json
-from pathlib import Path
 import re
-import sys
 
 from lxml import html
 
@@ -16,13 +12,14 @@ ITEM_USE = re.compile(r'(Name|Description) of item (?:[^\n]*?\()?(\d+)(?=\)|\s|$
 PAIRS = {'Traits': '特性', 'Blueprints': '蓝图', 'Reprocessing': '再处理', 'Expert Systems': '专家系统'}
 
 
-def metadata(path):
-    previous, build = map(int, path.stem.split('_')[1].split('-'))
-    match = re.search(rb'Generated @ ([\d-]+ [\d:]+) (CET|EVE Time)', path.read_bytes())
+def timestamp(content):
+    match = re.search(rb'Generated @ ([\d-]+ [\d:]+) (CET|EVE Time)', content)
+    if not match:
+        raise ValueError('Missing Hoboleaks timestamp')
     stamp = datetime.fromisoformat(match[1].decode())
     if match[2] == b'CET':
         stamp -= timedelta(hours=1)
-    return (stamp.isoformat(), previous, build)
+    return stamp.isoformat()
 
 
 def key(url):
@@ -34,8 +31,10 @@ def clean(cell):
     return '\n'.join(line.strip() for line in cell.text_content().splitlines() if line.strip())
 
 
-def parse(page, index, changes, files, names):
-    doc = html.fromstring(page.read_bytes(), parser=html.HTMLParser(encoding='utf-8', huge_tree=True))
+def parse(content):
+    changes, files, names = defaultdict(list), [], {}
+    stamp = timestamp(content)
+    doc = html.fromstring(content, parser=html.HTMLParser(encoding='utf-8', huge_tree=True))
     for table in doc.xpath('//table[not(ancestor::table)]'):
         title = (table.getparent().xpath('summary/text()') or [''])[0].split(' (')[0].strip()
         title = title.replace(' BETA', '').removeprefix('Changed ')
@@ -48,18 +47,14 @@ def parse(page, index, changes, files, names):
                 if anchor is None:
                     continue
                 path = clean(anchor).lower().removeprefix('res:/')
-                if not path.endswith(('.dds', '.gr2', '.png', '.black')):
+                if not path.endswith(('.dds', '.gr2', '.png')):
                     continue
                 after = key(anchor.get('href'))
                 if not after:
                     continue
-                records = files[path]
                 images = row.xpath('.//img/@data-src')
                 before = key(images[0]) if len(images) > 1 else ''
-                if not before and records:
-                    before = records[-1][2]
-                if before != after:
-                    records.append([index, before, after, row.get('id', '')])
+                files.append([path, before, after, row.get('id', '')])
             continue
         if title not in PAIRS and title not in ('New Items', 'Removed Items', 'Strings', 'String Changes',
                 'Attributes per Type', 'Attribute Changes per Type', 'Effects per Type', 'Effect Changes per Type'):
@@ -77,7 +72,7 @@ def parse(page, index, changes, files, names):
                 if len(cells) >= 5:
                     for use in ITEM_USE.finditer(clean(cells[-1])):
                         field = '名称' if use[1].lower() == 'name' else '描述'
-                        changes[int(use[2])].append([index, '文本', field, clean(cells[1]), clean(cells[2]), cid])
+                        changes[int(use[2])].append(['文本', field, clean(cells[1]), clean(cells[2]), cid])
                 continue
             added = title == 'New Items'
             first = cells[-4] if added and len(cells) >= 4 else cells[0]
@@ -94,7 +89,7 @@ def parse(page, index, changes, files, names):
 
             def emit(kind, field, old, new):
                 if old != new:
-                    records.append([index, kind, field, old, new, cid])
+                    records.append([kind, field, old, new, cid])
 
             if added or title == 'Removed Items':
                 old, new = ('未收录', '已收录') if added else ('已收录', '未收录')
@@ -102,13 +97,14 @@ def parse(page, index, changes, files, names):
                 if added:
                     emit('文本', '名称', '', names.get(tid, ''))
                     emit('文本', '描述', '', clean(cells[-3]))
+                    attributes = clean(cells[-1])
                     for attr in ('iconID', 'graphicID', 'groupID', 'published', 'mass', 'volume', 'capacity'):
-                        match = re.search(r'\b' + attr + r':\s*([^\n]+)', clean(cells[-1]))
+                        match = re.search(r'\b' + attr + r':\s*([^\n]+)', attributes)
                         if match:
                             emit('图标' if attr == 'iconID' else '属性', attr, '', match[1])
-                    image = key(row.find('.//img').get('src')) if row.find('.//img') is not None else ''
-                    if image:
-                        emit('图标', '收录图标', '', image)
+                    image = row.find('.//img')
+                    if image is not None:
+                        emit('图标', '收录图标', '', key(image.get('src')))
             elif title in PAIRS and len(cells) >= 3:
                 emit('资料', PAIRS[title], clean(cells[1]), clean(cells[2]))
             elif title.startswith('Effect'):
@@ -124,21 +120,26 @@ def parse(page, index, changes, files, names):
                     if match:
                         emit('图标' if match[1].lower() == 'iconid' else '属性', *match.groups())
 
+    return stamp, changes, files, names
 
-def extract(root, output):
+
+def merge(pages):
+    """Assign ordinals and infer file predecessors only after sorting all current pages."""
     changes, files, names, patches = defaultdict(list), defaultdict(list), {}, []
-    pages = [page for page in root.glob('Tranquility_*-*.html')
-             if not page.with_name(page.stem + '_Fixed.html').is_file()]
-    for meta, page in sorted((metadata(page), page) for page in pages):
-        parse(page, len(patches), changes, files, names)
-        patches.append((*meta, page.stem))
-    if not patches:
-        raise ValueError('No Tranquility comparisons')
-    print(patches[0], patches[-1], len(patches), 'items', len(changes), 'paths', len(files), flush=True)
-    with gzip.open(output, 'wt', compresslevel=3) as stream:
-        json.dump([patches, changes, files, names], stream, ensure_ascii=False)
-    return patches
-
-
-if __name__ == '__main__':
-    extract(Path(sys.argv[1]), Path(sys.argv[2]))
+    for page, (stamp, _, _, _) in pages.items():
+        stem = page.removesuffix('.html')
+        previous, build = map(int, stem.split('_')[1].split('-'))
+        patches.append([stamp, previous, build, stem])
+    patches.sort()
+    for index, (_, _, _, stem) in enumerate(patches):
+        _, events, observations, titles = pages[stem + '.html']
+        names.update((int(tid), title) for tid, title in titles.items())
+        for tid, rows in events.items():
+            changes[int(tid)].extend([index, *row] for row in rows)
+        for path, old, new, cid in observations:
+            records = files[path]
+            if not old and records:
+                old = records[-1][2]
+            if old != new:
+                records.append([index, old, new, cid])
+    return patches, changes, files, names
