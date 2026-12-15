@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EVE 物品档案 · Tranquility</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="data/catalog.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <svg class="brand" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="2.5">
+        <path d="M4 12 22 2l18 10-18 10zM4 20l18 10 18-10M4 28l18 10 18-10" />
+      </svg>
+      <h1>EVE 物品档案</h1>
+      <span class="server">TRANQUILITY</span>
+      <span id="coverage"></span>
+      <button id="about">数据来源 <span>↗</span></button>
+    </header>
+    <div id="layout">
+      <aside>
+        <section class="search">
+          <label
+            ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="10" cy="10" r="7" />
+              <path d="m15 15 6 6" /></svg
+            ><input id="query" type="search" placeholder="搜索中英文名称或 Type ID" aria-label="搜索物品"
+          /></label>
+          <div class="filters">
+            <select id="category" aria-label="分类">
+              <option value="">全部分类</option>
+            </select>
+            <select id="filter" aria-label="记录筛选">
+              <option value="">全部物品</option>
+              <option value="history">有直接记录</option>
+              <option value="icons">图标有变更</option>
+              <option value="gone">仅历史收录</option>
+            </select>
+          </div>
+        </section>
+        <div class="listHead"><span id="count"></span><span>Type ID</span></div>
+        <div id="list"></div>
+        <footer>
+          <button id="prev" aria-label="上一页">←</button><span id="page"></span
+          ><button id="next" aria-label="下一页">→</button>
+        </footer>
+      </aside>
+      <main>
+        <div id="hero"></div>
+        <nav>
+          <button data-tab="info">当前信息</button><button data-tab="history">变更历史</button
+          ><button data-tab="compare">版本对比</button>
+        </nav>
+        <article id="content">加载物品资料…</article>
+      </main>
+    </div>
+    <dialog id="help">
+      <form method="dialog"><button>关闭</button></form>
+      <h2>数据来源与范围</h2>
+      <div id="scope"></div>
+      <h3>历史变更</h3>
+      <p>
+        来自
+        <a href="https://github.com/Inomares/hoboleaks" target="_blank" rel="noopener"
+          >Hoboleaks 正式服归档 ↗</a
+        >。日期为对比页生成时间（UTC）。同一个 Build 再次发布时按时间区分。仅纳入能关联 Type ID
+        的新增、移除、属性、效果、文本、特性、蓝图、再处理和专家系统记录。
+      </p>
+      <p>
+        版本对比汇总两端之间各字段的首次旧值与末次新值。归档不连续、未披露的字段、全局规则变化和无法定位到物品的条目可能造成遗漏。未见记录不代表内容相同。
+      </p>
+      <h3>当前资料与文件</h3>
+      <p>
+        当前资料来自 CCP 静态数据和 EveSDE_3.0 的属性与图标快照。Shipyard 的默认外观路径用于关联 Hoboleaks
+        的文件变更，不能证明旧版也用过这些路径。文件旧值可能来自上一次观测，首次出现与实际更新分开显示。
+      </p>
+      <p>
+        历史图片只使用归档中带内容哈希的地址。部分原图已随程序保存，其余按需访问 CCP CDN。若只有 iconID
+        或原图无法取回，将显示标识或缺图状态。当前缩略图不用于填补历史版本。
+      </p>
+      <p class="muted">EVE Online 与相关游戏素材归 CCP hf. 所有。本工具为非官方离线浏览器。</p>
+    </dialog>
+  </body>
+</html>

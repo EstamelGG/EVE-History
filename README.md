@@ -1,0 +1,35 @@
+# EVE History · EVE 物品档案
+
+按中文、英文或 Type ID 查找 EVE Online 物品，浏览当前静态资料、按日期排列的变更历史，或选择两次正式服更新，对照属性、图标、模型和贴图。
+
+## 本地运行
+
+需要 Python 3.12、curl 和互联网连接。首次构建下载公开数据，解压和解析时需要约 2 GB 可用磁盘空间。
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python update.py --output _site
+```
+
+打开 `_site/index.html`。复制时保留同级的 `data`、`icons`、`app.js` 和 `style.css`。生成器只写入新目录，重复构建时请指定新的输出路径。目录、属性和差异支持离线浏览。原文和部分未缓存的历史图标需要联网。
+
+## 每日更新
+
+将独立仓库的 Settings → Pages → Source 设为 GitHub Actions。首次在 Actions → Update EVE item history → Run workflow 运行默认分支。手动运行会强制重建。
+
+默认分支上的工作流每天 13:37 UTC（北京时间 21:37）检查下列来源。
+
+- [Hoboleaks](https://github.com/Inomares/hoboleaks) 的 Tranquility 补丁页面。根据路径和 Git 文件哈希检查新增与修订，忽略测试服单独更新。
+- [EveSDE_3.0](https://github.com/EstamelGG/EveSDE_3.0/releases) 的正式版属性数据库和图标。校验两个压缩包的 SHA-256，并从 [CCP](https://developers.eveonline.com/static-data) 读取相同 Build 的物品及图形定义。
+- Shipyard 的公开资源索引。只读最新的默认外观路径。页面分别注明资料和外观索引的 Build，历史事件全部来自 Hoboleaks。
+
+工作流将上游指纹与站点的 `history-version.json` 对比。数据和生成器均未变化时跳过发布。构建只上传静态站点产物，无需配置 R2 写入密钥。页面缺失、时间线缩短、校验失败或上游无法访问时，保留已发布版本。定时触发可能延迟，公开仓库连续 60 天没有活动时 GitHub 会停用定时工作流，详见 [GitHub 的 schedule 说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)。
+
+## 数据边界
+
+按对比页生成时间排序，CET 转 UTC，优先使用同一版本对的 `_Fixed` 页。直接变更依据 Type ID 归属，不能定位物品的公共规则不计入。默认外观的文件路径关联属于推断，会过滤明确新增前和移除后的文件观测。文件旧值优先采用页面给出的旧哈希，缺失时取该路径上次观测。未记录的旧值保持未知。
+
+比较区间为较早页面之后到较晚页面为止。每个字段聚合为首次旧值和最后新值，单列恢复原值的字段，标记归档断点及不连续记录。未见记录不能证明内容相同。
+
+EVE Online 及相关游戏素材归 CCP hf. 所有。本工具为非官方项目。

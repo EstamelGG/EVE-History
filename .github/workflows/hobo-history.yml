@@ -1,0 +1,57 @@
+name: Update EVE item history
+on:
+  schedule:
+    - cron: '37 13 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: hobo-history-pages
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  build:
+    if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      changed: ${{ steps.history.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - id: pages
+        uses: actions/configure-pages@v5
+      - id: history
+        name: Check Tranquility and build the site if needed
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          python -m pip install -r requirements.txt
+          python update.py --site-url "$SITE_URL" --output _site
+      - if: steps.history.outputs.changed == 'true'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  publish:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
