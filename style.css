@@ -192,6 +192,38 @@ h1 {
   color: var(--ice);
   padding: 4px;
 }
+#language {
+  flex: none;
+  min-width: 42px;
+  min-height: 28px;
+  padding: 0 7px;
+  color: var(--ice);
+  font-size: 12px;
+  font-weight: 550;
+  border: 1px solid #384d58;
+  border-radius: 3px;
+}
+#language:hover {
+  color: var(--gold);
+  border-color: currentColor;
+}
+header h1,
+#about,
+#count {
+  white-space: nowrap;
+}
+html:lang(en) h1 {
+  letter-spacing: 0.4px;
+}
+html:lang(en) .listHead {
+  gap: 6px;
+}
+html:lang(en) #query {
+  font-size: 12px;
+}
+html:lang(en) .crumb {
+  overflow-wrap: anywhere;
+}
 #layout {
   display: grid;
   grid-template-columns: clamp(273px, 23vw, 340px) minmax(0, 1fr);
@@ -681,33 +713,60 @@ dd {
   font-size: 10px;
   padding-left: 8px;
 }
+.historyHead,
 .chips {
-  gap: 16px;
-  min-height: 40px;
+  gap: 6px 12px;
+  padding: 8px 0;
   flex-wrap: wrap;
 }
-.chips button {
-  font-size: 12px;
-  padding: 4px 0;
-  color: var(--dim);
-  gap: 5px;
-}
-.chips button:enabled:hover {
-  color: var(--gold);
-  background: transparent;
-}
-.chips button[aria-pressed='true'] {
-  color: var(--gold);
-  font-weight: 600;
-}
-.chips span {
-  font:
-    11px Menlo,
-    monospace;
+.historyHead h3 {
+  white-space: nowrap;
 }
 .chips .jump {
   margin-left: auto;
+  font-size: 12px;
+  padding: 4px 0;
   color: var(--ice);
+}
+.kindFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.kindFilters button {
+  border-radius: 3px;
+}
+.kindFilters button:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 1px;
+}
+.kindFilters .kindTag {
+  min-height: 28px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.kindFilters .kindTag[data-kind=''] {
+  color: var(--fg);
+}
+.kindFilters .kindTag::before {
+  content: '';
+  width: 9px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+  visibility: hidden;
+}
+.kindFilters button:hover .kindTag,
+.kindFilters [aria-pressed='true'] .kindTag {
+  border-color: currentColor;
+}
+.kindFilters [aria-pressed='true'] .kindTag {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+.kindFilters [aria-pressed='true'] .kindTag::before {
+  visibility: visible;
 }
 .diffRow {
   display: grid;
@@ -781,8 +840,58 @@ dd {
   display: inline-block;
   margin-top: 3px;
 }
-.val details summary {
+.val details summary,
+.textDiff > summary {
   color: var(--ice);
+}
+.diffRow > .textDiff {
+  grid-column: -3 / -1;
+  min-width: 0;
+  padding: 0;
+  border-left: 1px solid #213039;
+  align-content: center;
+}
+.textDiff > summary {
+  padding: 7px 12px;
+}
+.diffLines {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-block: 4px;
+}
+.diffLines .val {
+  position: relative;
+  align-content: start;
+  white-space: pre-wrap;
+  min-height: 1.5em;
+  padding: 2px 8px 2px 20px;
+}
+.diffLines .val:nth-child(even) {
+  border-left: 1px solid #213039;
+}
+.diffLines .removed {
+  --sign: '−';
+  --accent: #ff9f96;
+  background: #e75a501c;
+}
+.diffLines .added {
+  --sign: '+';
+  --accent: #7be1b4;
+  background: #38c88f1c;
+}
+.diffLines .val::before {
+  content: var(--sign, none);
+  color: var(--accent);
+  position: absolute;
+  left: 5px;
+  font-family: monospace;
+}
+.diffLines del,
+.diffLines ins {
+  color: #fff;
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  text-decoration: none;
+  border-radius: 2px;
 }
 .note,
 .warning {
@@ -801,11 +910,12 @@ dd {
   padding: 10px 9px;
   cursor: pointer;
 }
-.record summary::-webkit-details-marker {
+.record > summary::-webkit-details-marker {
   display: none;
 }
 .record > summary:before {
   content: '';
+  flex: none;
   border: solid var(--dim);
   border-width: 0 1.5px 1.5px 0;
   width: 6px;
@@ -816,17 +926,64 @@ dd {
   transform: rotate(45deg);
   border-color: var(--gold);
 }
-.record summary b {
+.record > summary > time,
+.record > summary > b,
+.kindTag {
+  white-space: nowrap;
+}
+.record > summary > b {
   font-weight: 550;
 }
 .record[open] > summary {
   color: var(--gold);
   background: #e2bc770b;
 }
-.record summary span {
-  font-size: 12px;
+.kindTags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
   margin-left: auto;
-  color: var(--dim);
+}
+.kindTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--ice);
+  border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.kindTag b {
+  font: 600 12px Consolas, monospace;
+}
+.kindTag[data-kind='属性'] {
+  color: #82d9bf;
+}
+.kindTag[data-kind='效果'] {
+  color: #c7aff3;
+}
+.kindTag[data-kind='文本'] {
+  color: #b9d99a;
+}
+.kindTag[data-kind='物品'] {
+  color: #c8d1dc;
+}
+.kindTag[data-kind='图标'] {
+  color: #edabce;
+}
+.kindTag[data-kind='图标文件'] {
+  color: #f1a593;
+}
+.kindTag[data-kind='模型'] {
+  color: var(--gold);
+}
+.kindTag[data-kind='贴图'] {
+  color: #9ab6ff;
 }
 .origin {
   padding: 6px 9px;
@@ -892,6 +1049,10 @@ dialog::backdrop {
 }
 .scope {
   padding: 9px 0;
+  gap: 8px;
+}
+.scope > span {
+  white-space: nowrap;
 }
 #choices {
   height: min(45dvh, 380px);
@@ -994,11 +1155,8 @@ dialog::backdrop {
     margin: 0;
   }
   .record > summary {
-    gap: 11px;
+    gap: 7px 11px;
     flex-wrap: wrap;
-  }
-  .chips {
-    gap: 12px;
   }
 }
 @container (max-width:535px) {
@@ -1025,13 +1183,9 @@ dialog::backdrop {
     width: 13px;
     align-self: end;
   }
-  .chips {
-    gap: 2px 10px;
+  .kindFilters .kindTag {
+    padding: 2px 6px;
   }
-  .chips button {
-    font-size: 11px;
-  }
-  .chips .jump,
   #currentBuild {
     display: none;
   }
@@ -1039,13 +1193,9 @@ dialog::backdrop {
     display: flex;
     font-size: 10px;
     gap: 3px;
-    position: absolute;
-    right: 0;
-    bottom: 12px;
+    grid-column: 1 / -1;
+    justify-content: flex-end;
     padding: 0;
-  }
-  .compareTools {
-    position: relative;
   }
   .portrait,
   #hero .portrait {
@@ -1118,14 +1268,19 @@ dialog::backdrop {
   .origin div {
     margin-left: 0;
   }
-  .record summary span {
-    font-size: 11px;
+  .kindTags {
+    justify-content: flex-start;
   }
   .recent {
     font-size: 11px;
   }
   .hash {
     font-size: 11px;
+  }
+}
+@media (max-width: 860px) {
+  .server {
+    display: none;
   }
 }
 @media (max-width: 760px) {
@@ -1142,7 +1297,6 @@ dialog::backdrop {
     width: 58px;
   }
   #coverage,
-  .server,
   kbd {
     display: none;
   }
@@ -1171,6 +1325,26 @@ dialog::backdrop {
 @container (max-width:380px) {
   .range {
     display: none;
+  }
+  html:lang(en) .statsHead {
+    flex-wrap: wrap;
+    padding: 7px 0;
+  }
+  html:lang(en) .statsHead h3 {
+    font-size: 13px;
+  }
+}
+@media (max-width: 390px) {
+  header {
+    gap: 6px;
+    padding: 0 9px;
+  }
+  #about span {
+    display: none;
+  }
+  #about {
+    min-width: 32px;
+    min-height: 32px;
   }
 }
 @media (max-width: 360px) {

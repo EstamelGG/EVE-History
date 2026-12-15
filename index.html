@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>EVE 物品档案 · Tranquility</title>
+    <title data-en="EVE Item Archive · Tranquility">EVE 物品档案 · Tranquility</title>
     <link rel="stylesheet" href="style.css" />
     <script defer src="data/catalog.js"></script>
     <script defer src="app.js"></script>
@@ -15,15 +15,16 @@
           d="M0 0h28v4H0zm0 9h25v4H0zm0 9h28v4H0zM30 0h6l12 16L60 0h6L50 22h-4zm38 0h28v4H68zm0 9h25v4H68zm0 9h28v4H68z"
         />
       </svg>
-      <h1>物品档案</h1>
+      <h1 data-en="Item Archive">物品档案</h1>
       <span class="server">TRANQUILITY</span>
       <span id="coverage"></span>
-      <button id="about">
-        <svg viewBox="0 0 20 20">
+      <button id="about" aria-haspopup="dialog">
+        <svg viewBox="0 0 20 20" aria-hidden="true">
           <circle cx="10" cy="10" r="8" />
           <path d="M10 9v5m0-9v2" /></svg
-        >数据来源
+        ><span data-en="Sources">数据来源</span>
       </button>
+      <button id="language" type="button" aria-label="切换到英文" title="切换到英文">EN</button>
     </header>
     <div id="layout">
       <aside>
@@ -44,10 +45,10 @@
         </section>
         <div class="listHead">
           <select id="filter" aria-label="记录筛选">
-            <option value="">全部物品</option>
-            <option value="history">有直接记录</option>
-            <option value="icons">图标有变更</option>
-            <option value="gone">仅历史收录</option>
+            <option value="" data-en="All items">全部物品</option>
+            <option value="history" data-en="Direct changes">有直接记录</option>
+            <option value="icons" data-en="Icon changes">图标有变更</option>
+            <option value="gone" data-en="Historical only">仅历史收录</option>
           </select>
           <span id="count"></span>
           <button id="collapse" title="全部收起" aria-label="全部收起">
@@ -67,15 +68,15 @@
           <button data-tab="info">
             <svg viewBox="0 0 20 20">
               <path d="m10 1 8 4.5v9L10 19l-8-4.5v-9zM2 5.5l8 4.6 8-4.6M10 10v9" /></svg
-            >当前信息
+            ><span data-en="Overview">当前信息</span>
           </button>
           <button data-tab="history">
-            <svg viewBox="0 0 20 20"><path d="M2 3v5h5M2 8a8 8 0 1 1 1 6M10 5v5l3 2" /></svg>变更历史<span
-              id="versions"
-            ></span>
+            <svg viewBox="0 0 20 20"><path d="M2 3v5h5M2 8a8 8 0 1 1 1 6M10 5v5l3 2" /></svg>
+            <span data-en="History">变更历史</span><span id="versions"></span>
           </button>
           <button data-tab="compare">
-            <svg viewBox="0 0 20 20"><path d="M2 6h15l-4-4M18 14H3l4 4" /></svg>版本对比
+            <svg viewBox="0 0 20 20"><path d="M2 6h15l-4-4M18 14H3l4 4" /></svg>
+            <span data-en="Compare">版本对比</span>
           </button>
           <span id="currentBuild"></span>
         </nav>
@@ -95,35 +96,37 @@
         autocomplete="off"
       />
       <div class="scope">
-        <label><input type="checkbox" id="related" /> 仅相关版本及前一版</label><span>时间 · UTC</span>
+        <label><input type="checkbox" id="related" /> <span data-en="Related builds and their predecessors only">仅相关版本及前一版</span></label>
+        <span data-en="Time · UTC">时间 · UTC</span>
       </div>
       <div id="choices"></div>
     </dialog>
-    <dialog id="help">
-      <form method="dialog"><button>关闭</button></form>
-      <h2>数据来源与范围</h2>
+    <dialog id="help" aria-labelledby="helpTitle">
+      <form method="dialog"><button data-en="Close">关闭</button></form>
+      <h2 id="helpTitle" data-en="Sources and coverage">数据来源与范围</h2>
       <div id="scope"></div>
-      <h3>历史变更</h3>
+      <h3 data-en="Change history">历史变更</h3>
       <p>
-        来自
-        <a href="https://github.com/Inomares/hoboleaks" target="_blank" rel="noopener"
+        <span data-en="Records come from the">来自</span>
+        <a href="https://github.com/Inomares/hoboleaks" target="_blank" rel="noopener" data-en="Hoboleaks Tranquility archive ↗"
           >Hoboleaks 正式服归档 ↗</a
-        >。日期为对比页生成时间（UTC）。同一个 Build 再次发布时按时间区分。仅纳入能关联 Type ID
-        的新增、移除、属性、效果、文本、特性、蓝图、再处理和专家系统记录。
+        ><span data-en=". Dates show when each comparison page was generated (UTC). Timestamps distinguish repeated releases of the same build. Only changes linked to a Type ID are included. These cover additions, removals, attributes, effects, text, traits, blueprints, reprocessing and expert systems."
+          >。日期为对比页生成时间（UTC）。同一个 Build 再次发布时按时间区分。仅纳入能关联 Type ID
+          的新增、移除、属性、效果、文本、特性、蓝图、再处理和专家系统记录。</span>
       </p>
-      <p>
+      <p data-en="Build comparisons use the first old value and the last new value for each field in the range. Gaps in the archive, undisclosed fields, global rule changes and entries without an item link can leave changes unreported. A missing record does not mean the values were identical.">
         版本对比汇总两端之间各字段的首次旧值与末次新值。归档不连续、未披露的字段、全局规则变化和无法定位到物品的条目可能造成遗漏。未见记录不代表内容相同。
       </p>
-      <h3>当前资料与文件</h3>
-      <p>
+      <h3 data-en="Current data and files">当前资料与文件</h3>
+      <p data-en="Current data comes from CCP static data and the EveSDE_3.0 snapshot of attributes and icons. Default appearance paths from Shipyard link items to file changes in Hoboleaks. Older builds may have used different paths. Previous file values may come from the last observation. First appearances are shown separately from updates.">
         当前资料来自 CCP 静态数据和 EveSDE_3.0 的属性与图标快照。Shipyard 的默认外观路径用于关联 Hoboleaks
         的文件变更，不能证明旧版也用过这些路径。文件旧值可能来自上一次观测，首次出现与实际更新分开显示。
       </p>
-      <p>
+      <p data-en="Historical images use only archived URLs with content hashes. Some originals are bundled with the app. Others load from the CCP CDN on demand. If only an iconID is available or an original cannot be retrieved, the ID or a missing image notice appears. Current thumbnails never stand in for historical images.">
         历史图片只使用归档中带内容哈希的地址。部分原图已随程序保存，其余按需访问 CCP CDN。若只有 iconID
         或原图无法取回，将显示标识或缺图状态。当前缩略图不用于填补历史版本。
       </p>
-      <p class="muted">EVE Online 与相关游戏素材归 CCP hf. 所有。本工具为非官方离线浏览器。</p>
+      <p class="muted" data-en="EVE Online and related game assets belong to CCP hf. This is an unofficial offline browser.">EVE Online 与相关游戏素材归 CCP hf. 所有。本工具为非官方离线浏览器。</p>
     </dialog>
   </body>
 </html>

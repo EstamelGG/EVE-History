@@ -31,6 +31,10 @@ def readonly(path):
     return sqlite3.connect(path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)
 
 
+def bilingual(zh, en):
+    return [zh, en] if zh and en and zh != en else zh or en or ''
+
+
 def historical_icon(cache, folder, resource):
     md5 = resource.split('_')[1]
     target = cache / (md5 + '.png')
@@ -72,17 +76,18 @@ def build(timeline, state, site, work, icon_zip, icon_cache):
         shutil.copyfile(Path(__file__).with_name(source), site / source)
 
     db = readonly(work / 'db/item_db.sqlite')
-    categories = {-1: '仅历史'}
-    groups = {-1: '未归类'}
+    categories = {-1: ['仅历史', 'Historical only']}
+    groups = {-1: ['未归类', 'Unclassified']}
     items = {}
     attrs = defaultdict(list)
     labels = {}
     with ZipFile(icon_zip) as images:
         copied = set()
-        for tid, zh, en, cat, category, gid, group, filename in db.execute(
-                'SELECT type_id,zh_name,en_name,categoryID,category_zh_name,groupID,group_zh_name,icon_filename FROM types'):
-            categories[cat] = category or str(cat)
-            groups[gid] = group or str(gid)
+        for tid, zh, en, cat, cat_zh, cat_en, gid, group_zh, group_en, filename in db.execute(
+                '''SELECT type_id,zh_name,en_name,categoryID,category_zh_name,category_en_name,
+                          groupID,group_zh_name,group_en_name,icon_filename FROM types'''):
+            categories[cat] = bilingual(cat_zh, cat_en) or str(cat)
+            groups[gid] = bilingual(group_zh, group_en) or str(gid)
             if filename and filename not in copied:
                 if Path(filename).name != filename or not filename.endswith('.png'):
                     raise ValueError(filename)
@@ -117,7 +122,8 @@ def build(timeline, state, site, work, icon_zip, icon_cache):
             if candidate in files:
                 sources[tid].add(candidate)
         desc = row.get('description', {})
-        text = re.sub(r'<[^>]*>', '', desc.get('zh') or desc.get('en') or '')
+        text = bilingual(re.sub(r'<[^>]*>', '', desc.get('zh') or ''),
+                         re.sub(r'<[^>]*>', '', desc.get('en') or ''))
         details[tid] = [text, {name: row[name] for name in fields if name in row}]
     if set(details) != set(items):
         raise ValueError('Current SDE and dogma catalog disagree')
