@@ -54,17 +54,38 @@ let selected,
   activeTab = 'info',
   historyKind = 'all',
   comparisonKind = 'all';
-let results = items,
+const manual = new Set();
+let results = [],
+  rows = [],
+  tree = [],
+  expanded = manual,
+  exactMatch,
   firstRow = -1,
   lastRow = -1,
   requestID = 0;
 const directory = $('list');
 const mobile = matchMedia('(max-width: 760px)');
-const groupsByCategory = new Map();
+const categoriesByID = new Map();
+const byGroup = new Map();
 for (const item of items) {
-  if (!groupsByCategory.has(item[3])) groupsByCategory.set(item[3], new Set());
-  groupsByCategory.get(item[3]).add(item[4]);
+  const [, , , category, group] = item;
+  if (!categoriesByID.has(category))
+    categoriesByID.set(category, {
+      key: 'c' + category,
+      name: categories[category],
+      icon: item,
+      groups: [],
+    });
+  if (!byGroup.has(group)) {
+    const branch = { key: 'g' + group, name: groups[group], icon: item, items: [] };
+    byGroup.set(group, branch);
+    categoriesByID.get(category).groups.push(branch);
+  }
+  byGroup.get(group).items.push(item);
 }
+const compareNames = new Intl.Collator('zh-CN', { numeric: true }).compare;
+const catalog = [...categoriesByID.values()].sort((left, right) => compareNames(left.name, right.name));
+for (const category of catalog) category.groups.sort((left, right) => compareNames(left.name, right.name));
 window.parts = {};
 const loading = new Map();
 
@@ -89,52 +110,133 @@ function loadPart(id) {
 }
 
 function filter(locate = false) {
-  const term = $('query').value.trim().toLowerCase(),
-    category = $('category').value,
-    group = $('group').value,
-    mode = $('filter').value;
-  results = items.filter(
-    (item) =>
-      (!category || String(item[3]) === category) &&
-      (!group || String(item[4]) === group) &&
-      (!term || search.get(item[0]).includes(term)) &&
-      (!mode ||
-        (mode === 'history' && item[6]) ||
-        (mode === 'icons' && item[7]) ||
-        (mode === 'gone' && item[3] === -1)),
-  );
-  if (term) {
-    const exact = results.findIndex(
-      ([id, zh, en]) => String(id) === term || zh.toLowerCase() === term || en.toLowerCase() === term,
-    );
-    if (exact > 0) results.unshift(...results.splice(exact, 1));
+  const term = $('query').value.trim().toLowerCase();
+  const mode = $('filter').value;
+  results = [];
+  tree = [];
+  exactMatch = undefined;
+  expanded = term || mode ? new Set() : manual;
+  for (const category of catalog) {
+    const branches = [];
+    const before = results.length;
+    for (const group of category.groups) {
+      const matchBranch =
+        category.name.toLowerCase().includes(term) || group.name.toLowerCase().includes(term);
+      const matches = group.items.filter(
+        (item) =>
+          (matchBranch || search.get(item[0]).includes(term)) &&
+          (!mode ||
+            (mode === 'history' && item[6]) ||
+            (mode === 'icons' && item[7]) ||
+            (mode === 'gone' && item[3] === -1)),
+      );
+      if (!matches.length) continue;
+      results.push(...matches);
+      if (term) {
+        expanded.add(category.key);
+        expanded.add(group.key);
+        exactMatch ??= matches.find(
+          ([id, zh, en]) => String(id) === term || zh.toLowerCase() === term || en.toLowerCase() === term,
+        );
+      }
+      branches.push({ ...group, items: matches, count: matches.length });
+    }
+    if (branches.length) tree.push({ ...category, groups: branches, count: results.length - before });
   }
+  $('count').textContent = fmt(results.length) + ' 件';
   directory.scrollTop = 0;
-  list(true, locate ? results.indexOf(selected) : -1);
+  if (locate && results.includes(selected)) locateSelected();
+  else if (exactMatch) flatten(exactMatch);
+  else if (tree.length === 1 && mode) {
+    expanded.add(tree[0].key);
+    if (tree[0].groups.length === 1) expanded.add(tree[0].groups[0].key);
+    flatten();
+  } else flatten();
+}
+
+function locateSelected() {
+  expanded.add('c' + selected[3]);
+  expanded.add('g' + selected[4]);
+  flatten(selected);
+}
+
+function flatten(target) {
+  rows = [];
+  for (const category of tree) {
+    category.start = rows.length;
+    rows.push(category);
+    if (expanded.has(category.key)) {
+      for (const group of category.groups) {
+        group.start = rows.length;
+        rows.push(group);
+        if (expanded.has(group.key)) rows.push(...group.items);
+        group.end = rows.length;
+      }
+    }
+    category.end = rows.length;
+  }
+  list(true, target ? rows.indexOf(target) : -1);
+}
+
+function itemRow(item) {
+  return `<button data-id="${item[0]}" title="${itemName(item)} · ${escapeText(item[2])}" class="item ${item === selected ? 'chosen' : ''}">
+    ${thumb(item)}<span><b>${itemName(item)}</b><small>${escapeText(item[1] ? item[2] : groups[item[4]])}</small></span><code>${item[0]}</code>
+    </button>`;
+}
+
+function renderBranch(branch, offset, first, last, height) {
+  const { key, start, end, count, icon, name } = branch;
+  if (end <= first || start >= last) return '';
+  const open = expanded.has(key);
+  const category = !!branch.groups;
+  const contains = category ? selected[3] === icon[3] : selected[4] === icon[4];
+  let children = '';
+  if (open && category) {
+    children = branch.groups.map((group) => renderBranch(group, start, first, last, height)).join('');
+  } else if (open) {
+    const begin = Math.max(start + 1, first);
+    children = `<div class="leaves" style="top:${(begin - start) * height}px">${rows.slice(begin, Math.min(last, end)).map(itemRow).join('')}</div>`;
+  }
+  return `<section class="branch ${category ? 'category' : 'group'}" style="top:${(start - offset) * height}px;height:${(end - start) * height}px">
+    <button class="branchTitle ${contains ? 'current' : ''}" data-key="${key}" aria-expanded="${open}" title="${escapeText(name)}">
+    <svg viewBox="0 0 12 12"><path d="M4 2l4 4-4 4"/></svg>${thumb(icon)}<b>${escapeText(name)}</b><code>${fmt(count)}</code>
+    </button>${children}</section>`;
 }
 
 function list(force = false, focus = -1) {
-  if (force) $('count').textContent = fmt(results.length) + ' 件';
-  if (!directory.clientHeight) return;
   const height = parseInt(getComputedStyle(directory).getPropertyValue('--row'));
-  if (force) $('spacer').style.height = results.length * height + 'px';
-  if (focus >= 0) directory.scrollTop = (focus - Math.floor(directory.clientHeight / height / 2)) * height;
+  if (force) $('results').style.height = rows.length * height + 'px';
+  if (focus >= 0)
+    directory.scrollTop =
+      Math.max(0, focus - Math.max(2, Math.floor(directory.clientHeight / height / 3))) * height;
   const top = Math.floor(directory.scrollTop / height);
   const bottom = Math.ceil((directory.scrollTop + directory.clientHeight) / height);
-  if (!force && firstRow <= top && lastRow >= Math.min(bottom, results.length)) return;
-  const first = Math.max(0, top - 8);
-  const last = Math.min(results.length, bottom + 8);
-  firstRow = first;
-  lastRow = last;
-  $('results').style.top = first * height + 'px';
-  $('results').innerHTML =
-    results
-      .slice(first, last)
-      .map(
-        (item) =>
-          `<button data-id="${item[0]}" title="${itemName(item)} · ${escapeText(item[2])}" class="item ${item === selected ? 'chosen' : ''}">${thumb(item)}<span><b>${itemName(item)}</b><small>${escapeText(item[1] ? item[2] : groups[item[4]])}</small></span><code>${item[0]}</code></button>`,
-      )
-      .join('') || '<p class="empty">未找到匹配物品</p>';
+  if (!force && firstRow <= top && lastRow >= Math.min(bottom, rows.length)) return;
+  firstRow = Math.max(0, top - 8);
+  lastRow = Math.min(rows.length, bottom + 8);
+  $('results').innerHTML = rows.length
+    ? tree.map((category) => renderBranch(category, 0, firstRow, lastRow, height)).join('')
+    : '<p class="empty">未找到匹配物品</p>';
+}
+
+function toggleBranch(button) {
+  const key = button.dataset.key;
+  const index = rows.findIndex((row) => row.key === key);
+  const height = button.offsetHeight;
+  const stickyOffset = key.startsWith('g') ? height : 0;
+  const wasOpen = expanded.delete(key);
+  if (!wasOpen) expanded.add(key);
+  const top = index * height;
+  if (
+    top < directory.scrollTop + stickyOffset ||
+    (!wasOpen && top + height * 3 > directory.scrollTop + directory.clientHeight)
+  ) {
+    directory.scrollTop = top - stickyOffset;
+  }
+  flatten();
+  $('results')
+    .querySelector('[data-key="' + key + '"]')
+    ?.focus({ preventScroll: true });
 }
 
 function choose(id) {
@@ -158,9 +260,13 @@ async function openItem(id, tab = 'info', from, to) {
   const request = ++requestID;
   activeTab = tab;
   selected = item;
-  document
-    .querySelectorAll('.item')
-    .forEach((button) => button.classList.toggle('chosen', +button.dataset.id === id));
+  for (const button of directory.querySelectorAll('.item'))
+    button.classList.toggle('chosen', Number(button.dataset.id) === id);
+  for (const button of directory.querySelectorAll('.branchTitle'))
+    button.classList.toggle(
+      'current',
+      button.dataset.key === 'c' + item[3] || button.dataset.key === 'g' + item[4],
+    );
   $('layout').classList.add('detail');
   $('hero').innerHTML =
     `<button class="back" id="back">‹ 目录</button><div class="portrait">${thumb(item)}</div>
@@ -168,7 +274,7 @@ async function openItem(id, tab = 'info', from, to) {
     <h2>${itemName(item)} <span>${escapeText(item[1] ? item[2] : '')}</span></h2></div>`;
   $('back').onclick = () => {
     $('layout').classList.remove('detail');
-    list(true, results.indexOf(selected));
+    locateSelected();
   };
   $('versions').textContent = '';
   $('content').textContent = '加载物品资料…';
@@ -481,50 +587,23 @@ $('scope').textContent =
   build +
   '　·　外观路径 Build ' +
   pathBuild;
-$('category').insertAdjacentHTML(
-  'beforeend',
-  Object.entries(categories)
-    .filter(([id]) => +id >= 0)
-    .sort((left, right) => left[1].localeCompare(right[1], 'zh'))
-    .map(([id, title]) => `<option value="${id}">${escapeText(title)}</option>`)
-    .join(''),
-);
-
-function updateGroups() {
-  const category = $('category').value;
-  const subset = category ? Array.from(groupsByCategory.get(Number(category)) || []) : Object.keys(groups);
-  $('group').innerHTML =
-    '<option value="">全部分组</option>' +
-    subset
-      .filter((id) => id >= 0)
-      .sort((left, right) => groups[left].localeCompare(groups[right], 'zh'))
-      .map((id) => `<option value="${id}">${escapeText(groups[id])}</option>`)
-      .join('');
-}
 $('currentBuild').textContent = 'Build ' + build;
-$('category').onchange = () => {
-  updateGroups();
-  filter();
-};
-$('reset').onclick = () => {
-  $('category').disabled = $('group').disabled = false;
-  $('query').value = $('category').value = $('filter').value = '';
-  updateGroups();
-  historyKind = comparisonKind = 'all';
+function resetDirectory() {
+  $('query').value = $('filter').value = '';
+  manual.clear();
   filter(true);
-  if (activeTab !== 'info') show(activeTab);
+}
+$('reset').onclick = resetDirectory;
+$('collapse').onclick = () => {
+  expanded.clear();
+  directory.scrollTop = 0;
+  flatten();
 };
 $('filter').onchange = () => {
-  const gone = $('filter').value === 'gone';
-  if (gone) {
-    $('category').value = '';
-    updateGroups();
-  }
-  $('category').disabled = $('group').disabled = gone;
   historyKind = $('filter').value === 'icons' ? 'icon' : 'all';
   filter();
 };
-$('group').onchange = $('query').oninput = () => filter();
+$('query').oninput = () => filter(!$('query').value && !$('filter').value);
 directory.onscroll = () => list();
 new ResizeObserver(() => list(true)).observe(directory);
 document.addEventListener('keydown', (event) => {
@@ -543,17 +622,47 @@ document.addEventListener('keydown', (event) => {
     $('query').select();
   }
   if (!results.length) return;
-  if (event.target === $('query') && event.key === 'Enter') choose(results[0][0]);
-  if (
-    (event.target === directory || directory.contains(event.target) || event.target === $('query')) &&
-    ['ArrowDown', 'ArrowUp'].includes(event.key)
-  ) {
+  if (event.target === $('query') && event.key === 'Enter') {
+    const item = exactMatch ?? results[0];
+    choose(item[0]);
+    locateSelected();
+    return;
+  }
+  if (event.target !== $('query') && !directory.contains(event.target)) return;
+  const key = event.target.dataset.key;
+  if (key && ['ArrowRight', 'ArrowLeft'].includes(event.key)) {
     event.preventDefault();
-    const pos = results.indexOf(selected);
-    const next = Math.max(0, Math.min(results.length - 1, pos + (event.key === 'ArrowDown' ? 1 : -1)));
-    directory.focus();
+    if (expanded.has(key) !== (event.key === 'ArrowRight')) toggleBranch(event.target);
+    return;
+  }
+  if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+  event.preventDefault();
+  const direction = event.key === 'ArrowDown' ? 1 : -1;
+  const position = key ? rows.findIndex((row) => row.key === key) : rows.indexOf(selected);
+  let next = position < 0 ? rows.indexOf(exactMatch ?? results[0]) : position + direction;
+  if (!key && position >= 0) {
+    while (rows[next]?.key) next += direction;
+  }
+  if (!rows[next]) {
+    if (position < 0) {
+      choose(results[0][0]);
+      locateSelected();
+    }
+    return;
+  }
+  const height = parseInt(getComputedStyle(directory).getPropertyValue('--row'));
+  if (
+    next * height < directory.scrollTop + 2 * height ||
+    (next + 1) * height > directory.scrollTop + directory.clientHeight
+  )
     list(true, next);
-    choose(results[next][0]);
+  if (rows[next].key) {
+    $('results')
+      .querySelector('[data-key="' + rows[next].key + '"]')
+      ?.focus({ preventScroll: true });
+  } else {
+    directory.focus();
+    choose(rows[next][0]);
   }
 });
 document.addEventListener(
@@ -570,6 +679,7 @@ document.addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;
   const { id, tab, patch, start, kind } = button.dataset;
+  if (button.dataset.key) toggleBranch(button);
   if (id) choose(+id);
   if (tab && activeTab !== tab) show(tab);
   if (kind) {
@@ -589,9 +699,8 @@ function route() {
   const valid = (value) => (/^(-1|\d+)$/.test(value) && +value <= latest ? +value : undefined);
   openItem(id, ['history', 'compare'].includes(tab) ? tab : 'info', valid(start), valid(end));
   if (!entry && mobile.matches) $('layout').classList.remove('detail');
-  if (!results.includes(selected)) $('reset').click();
-  else list(true, results.indexOf(selected));
+  if (!results.includes(selected)) resetDirectory();
+  else locateSelected();
 }
 window.addEventListener('hashchange', route);
-updateGroups();
 route();

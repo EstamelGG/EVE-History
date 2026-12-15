@@ -35,20 +35,12 @@
             ><input
               id="query"
               type="search"
-              placeholder="搜索名称或 Type ID"
-              aria-label="搜索物品"
+              placeholder="搜索目录、分组、物品或 ID"
+              aria-label="搜索目录、分组、物品或 ID"
               autocomplete="off"
             />
             <kbd>/</kbd></label
           >
-          <div class="filters">
-            <select id="category" aria-label="分类">
-              <option value="">全部分类</option>
-            </select>
-            <select id="group" aria-label="物品组">
-              <option value="">全部分组</option>
-            </select>
-          </div>
         </section>
         <div class="listHead">
           <select id="filter" aria-label="记录筛选">
@@ -58,12 +50,14 @@
             <option value="gone">仅历史收录</option>
           </select>
           <span id="count"></span>
+          <button id="collapse" title="全部收起" aria-label="全部收起">
+            <svg viewBox="0 0 20 20"><path d="m5 3 5 5 5-5M5 17l5-5 5 5" /></svg>
+          </button>
           <button id="reset" title="重置筛选并定位当前物品" aria-label="重置筛选并定位当前物品">
             <svg viewBox="0 0 20 20"><path d="M3 3v5h5M3 8a7.3 7.3 0 1 1 .6 6" /></svg>
           </button>
         </div>
         <div id="list" tabindex="0" aria-label="物品目录">
-          <div id="spacer"></div>
           <div id="results"></div>
         </div>
       </aside>

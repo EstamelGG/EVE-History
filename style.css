@@ -145,7 +145,6 @@ kbd,
   font-family: 'SF Mono', Menlo, Consolas, monospace;
 }
 header,
-.filters,
 .listHead,
 #hero,
 nav,
@@ -243,15 +242,6 @@ kbd {
 #query:focus + kbd {
   display: none;
 }
-.filters {
-  gap: 6px;
-  margin-top: 8px;
-}
-.filters select {
-  flex: 1;
-  height: 29px;
-  font-size: 12px;
-}
 .listHead {
   padding: 4px 10px 4px 12px;
   gap: 10px;
@@ -267,7 +257,8 @@ kbd {
 #count {
   margin-left: auto;
 }
-#reset {
+#reset,
+#collapse {
   padding: 4px;
 }
 #list,
@@ -279,20 +270,84 @@ kbd {
   overflow-anchor: none;
 }
 #list {
-  --row: 48px;
+  --row: 40px;
   position: relative;
 }
 #results {
+  position: relative;
+}
+.branch,
+.leaves {
   position: absolute;
   inset: 0 0 auto;
+}
+.branchTitle {
+  display: flex;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  width: 100%;
+  height: var(--row);
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 12px;
+  background: #111c22;
+  border-bottom: 1px solid #26343c;
+  color: #d6e3ea;
+}
+.group > .branchTitle {
+  top: var(--row);
+  z-index: 2;
+  padding-left: 28px;
+  background: #10191e;
+}
+.branchTitle.current {
+  color: var(--gold);
+  background: #24231e;
+}
+.branchTitle:enabled:hover {
+  background: #1f3039;
+}
+.branchTitle svg:not(.brand) {
+  height: 12px;
+  width: 12px;
+}
+.branchTitle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.branchTitle b {
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.branchTitle code {
+  margin-left: auto;
+  font-size: 11px;
+}
+.group > .branchTitle:before,
+.item:before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 18px;
+  width: 1px;
+  background: #2b3b42;
+}
+.item:before {
+  left: 50px;
+  box-shadow:
+    -16px 0 #26353c,
+    -32px 0 #26353c;
 }
 .item {
   display: flex;
   width: 100%;
   height: var(--row);
   text-align: left;
-  gap: 10px;
-  padding: 5px 13px;
+  gap: 8px;
+  padding: 2px 12px 2px 64px;
   border-bottom: 1px solid #ffffff0a;
   position: relative;
 }
@@ -318,11 +373,11 @@ kbd {
 .item code {
   color: #91a5af;
 }
-.item img,
+#results img,
 .missing,
 .portrait img {
-  width: 36px;
-  height: 36px;
+  width: 26px;
+  height: 26px;
   flex: none;
   object-fit: contain;
   background: #070d10;
@@ -332,7 +387,7 @@ kbd {
   display: grid;
   place-items: center;
   color: #68808d;
-  font-size: 20px;
+  font-size: 15px;
 }
 .item.chosen {
   box-shadow: inset 3px 0 var(--gold);
