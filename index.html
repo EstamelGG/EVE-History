@@ -28,6 +28,7 @@
     </header>
     <div id="layout">
       <aside>
+        <div class="catalogHead"><h3 data-en="Item catalog">物品目录</h3><span id="count"></span></div>
         <section class="search">
           <label
             ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -50,7 +51,6 @@
             <option value="icons" data-en="Icon changes">图标有变更</option>
             <option value="gone" data-en="Historical only">仅历史收录</option>
           </select>
-          <span id="count"></span>
           <button id="collapse" title="全部收起" aria-label="全部收起">
             <svg viewBox="0 0 20 20"><path d="m5 3 5 5 5-5M5 17l5-5 5 5" /></svg>
           </button>
@@ -118,9 +118,14 @@
         版本对比汇总两端之间各字段的首次旧值与末次新值。归档不连续、未披露的字段、全局规则变化和无法定位到物品的条目可能造成遗漏。未见记录不代表内容相同。
       </p>
       <h3 data-en="Current data and files">当前资料与文件</h3>
-      <p data-en="Current data comes from CCP static data and the EveSDE_3.0 snapshot of attributes and icons. Default appearance paths from Shipyard link items to file changes in Hoboleaks. Older builds may have used different paths. Previous file values may come from the last observation. First appearances are shown separately from updates.">
-        当前资料来自 CCP 静态数据和 EveSDE_3.0 的属性与图标快照。Shipyard 的默认外观路径用于关联 Hoboleaks
-        的文件变更，不能证明旧版也用过这些路径。文件旧值可能来自上一次观测，首次出现与实际更新分开显示。
+      <p data-en="Current data comes from CCP static data and the EveSDE_3.0 snapshot of attributes and icons. Historical file rows are linked by path. Earlier values may come from the last observation. First appearances are separate from updates.">
+        当前资料来自 CCP 静态数据和 EveSDE_3.0 的属性与图标快照。历史文件行按路径关联，旧值可能来自上一次观测。首次收录与更新分开显示。
+      </p>
+      <p data-en="Fleet collection covers ship Type IDs in the latest SDE. A ship icon change in Hoboleaks triggers a comparison for the fleet. History includes confirmed resource changes by default. Select All collected builds to include comparisons without changes and incomplete reports, even when this ship has no archive entry.">
+        全船采集以最新版 SDE 的飞船 Type ID 为范围。Hoboleaks 中任一飞船图标变化都会触发该补丁的全船比对。历史默认纳入已确认的资源变化。选择“全部已采集”可查看未变或资料不全的版本，包括本船没有归档事件的补丁。
+      </p>
+      <p data-en="Each side uses its own build’s type table and resource index. A ship absent from the table has no dependencies in that build. Missing type data leaves its presence unknown. Additions and removals refer to ship dependencies. Default DNA describes the hull, faction and race. Material overrides are listed separately. Sizes are in uncompressed bytes.">
+        两侧分别使用同版类型表与资源索引。“未收录”表示该版类型表中没有此船，该船在此版没有依赖。“类型数据缺失”表示无法确认是否收录。新增和移除指该船的依赖变化。默认 DNA 由船体、阵营与种族组成，材料集覆盖另行标注。文件大小为解压后的字节数。
       </p>
       <p data-en="Historical images use only archived URLs with content hashes. Some originals are bundled with the app. Others load from the CCP CDN on demand. If only an iconID is available or an original cannot be retrieved, the ID or a missing image notice appears. Current thumbnails never stand in for historical images.">
         历史图片只使用归档中带内容哈希的地址。部分原图已随程序保存，其余按需访问 CCP CDN。若只有 iconID

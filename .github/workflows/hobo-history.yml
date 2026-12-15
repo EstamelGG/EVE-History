@@ -14,16 +14,21 @@ jobs:
   build:
     if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     permissions:
       contents: read
       pages: read
     outputs:
       changed: ${{ steps.history.outputs.changed }}
+      base: ${{ steps.base.outputs.sha }}
+      delta: ${{ steps.delta.outputs.artifact }}
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
+      - id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -35,7 +40,9 @@ jobs:
         env:
           SITE_URL: ${{ steps.pages.outputs.base_url }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: python update.py --site-url "$SITE_URL" --plan "$RUNNER_TEMP/history.json"
+        run: >-
+          python update.py --site-url "$SITE_URL" --plan "$RUNNER_TEMP/history.json"
+          --archive data
       - if: steps.history.outputs.changed == 'true'
         uses: actions/cache@v5
         with:
@@ -57,30 +64,97 @@ jobs:
         with:
           path: .cache/${{ steps.history.outputs.official }}
           key: official-${{ steps.history.outputs.official }}
-      - if: steps.history.outputs.changed == 'true'
-        uses: actions/cache@v5
+      - id: batches
+        if: steps.history.outputs.changed == 'true'
+        uses: actions/cache/restore@v5
         with:
-          path: .cache/${{ steps.history.outputs.paths }}
-          key: paths-${{ steps.history.outputs.paths }}
-      - if: steps.history.outputs.changed == 'true'
-        name: Parse changed patches and generate complete site
-        run: python update.py --plan "$RUNNER_TEMP/history.json" --output _site
+          path: .cache/assets/reports/fleet
+          key: daily-${{ steps.base.outputs.sha }}-${{ steps.history.outputs.history }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: daily-${{ steps.base.outputs.sha }}-${{ steps.history.outputs.history }}-
+      - id: generate
+        if: steps.history.outputs.changed == 'true'
+        name: Build site and advance verified archive
+        timeout-minutes: 70
+        run: python update.py --archive data --plan "$RUNNER_TEMP/history.json" --output _site
+      - if: >-
+          always() && steps.batches.outcome == 'success' && steps.generate.outcome != 'skipped' &&
+          hashFiles('.cache/assets/reports/fleet/*.json.gz') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: .cache/assets/reports/fleet
+          key: ${{ steps.batches.outputs.cache-primary-key }}
+      - id: delta
+        if: steps.history.outputs.changed == 'true'
+        name: Package only changed archive files
+        run: |
+          git add -- data/
+          if ! git diff --cached --quiet -- data/; then
+            git diff --cached --binary --no-renames -- data/ > "$RUNNER_TEMP/archive.patch"
+            echo "artifact=archive-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.delta.outputs.artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.delta.outputs.artifact }}
+          path: ${{ runner.temp }}/archive.patch
+          if-no-files-found: error
       - if: steps.history.outputs.changed == 'true'
         uses: actions/upload-pages-artifact@v4
         with:
           path: _site
 
-  publish:
+  persist:
     needs: build
-    if: needs.build.outputs.changed == 'true'
+    if: needs.build.outputs.delta != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.save.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.build.outputs.base }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.delta }}
+          path: ${{ runner.temp }}
+      - id: save
+        env:
+          BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git apply --index "$RUNNER_TEMP/archive.patch"
+          git diff --cached --quiet -- . ':(exclude)data/**'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Update fleet archive" -- data/
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha)" = "${{ needs.build.outputs.base }}"
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$BRANCH"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [build, persist]
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.build.outputs.changed == 'true' &&
+      (needs.persist.result == 'success' || (needs.build.outputs.delta == '' && needs.persist.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Reject stale deployments
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+          EXPECTED: ${{ needs.persist.outputs.sha || needs.build.outputs.base }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha)" = "$EXPECTED"
       - id: deployment
         uses: actions/deploy-pages@v4

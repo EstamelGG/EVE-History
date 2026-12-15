@@ -20,11 +20,14 @@ const kindNames = {
   图标文件: 'Icon file',
   模型: 'Model',
   贴图: 'Texture',
+  资源变化: 'Resource changes',
+  资源对比: 'Resource comparison',
+  全部已采集: 'All collected builds',
 };
 function kindLabel(kind) {
   return tr(kind, Object.hasOwn(kindNames, kind) ? kindNames[kind] : kind);
 }
-const { items, groups, categories, patches, labels, resources, cached, current, build, pathBuild } =
+const { items, groups, categories, patches, labels, resources, cached, current, build } =
   window.archive;
 const fmt = (number) => number.toLocaleString('en-US', { maximumFractionDigits: 10 });
 const escapeText = (value) =>
@@ -101,6 +104,8 @@ let selected,
   activeTab = 'info';
 const historyKind = new Set();
 const comparisonKind = new Set();
+const reports = new Map();
+const resourceChanges = new Set();
 const manual = new Set();
 let results = [],
   rows = [],
@@ -314,10 +319,16 @@ function makeEvents(data) {
   const observations = data[4].flatMap(([id, positions]) => {
     const [path, all] = resources[id];
     const entries = positions ? positions.map((pos) => all[pos]) : all;
-    const kind = path.endsWith('_64.png') ? '图标文件' : path.endsWith('.gr2') ? '模型' : '贴图';
+    const kind = /\.png$/i.test(path) ? '图标文件' : path.endsWith('.gr2') ? '模型' : '贴图';
     return entries.map(([index, old, next, cid]) => [index, kind, path, old, next, cid]);
   });
-  return data[3].concat(observations).sort((left, right) => left[0] - right[0]);
+  return data[3].concat(observations)
+    .filter(([, kind, , old, next]) => {
+      if (!isIcon(kind) || !old || !next) return true;
+      if (hashKey.test(old) && hashKey.test(next)) return old.slice(-32) !== next.slice(-32);
+      return old !== next;
+    })
+    .sort((left, right) => left[0] - right[0]);
 }
 
 function renderHero() {
@@ -327,14 +338,31 @@ function renderHero() {
   $('hero').innerHTML =
     `<button class="back" id="back">‹ ${tr('目录', 'Catalog')}</button><div class="portrait">${thumb(selected)}</div>
     <div class="title"><div class="crumb">${escapeText(categoryName)} <i>›</i> ${escapeText(groupName)} <code>Type ID ${id}</code></div>
-    <h2>${itemName(selected)} <span>${escapeText(secondary(zh, en))}</span></h2></div>`;
+    <h2>${itemName(selected)} <span>${escapeText(secondary(zh, en))}</span></h2></div>
+    <button id="locate">${tr('定位到目录', 'Locate in catalog')} ↙</button>`;
+  $('locate').onclick = () => {
+    if (results.includes(selected)) locateSelected();
+    else resetDirectory();
+    directory.focus({ preventScroll: true });
+  };
   $('back').onclick = () => {
     $('layout').classList.remove('detail');
-    locateSelected();
+    if (results.includes(selected)) locateSelected();
   };
 }
 
 let loadFailed = false;
+// Keep column headers below filters when the chip rows wrap or the language changes.
+const toolbarObserver = new ResizeObserver(([entry]) => {
+  if (entry.target.isConnected)
+    $('content').style.setProperty('--tools-height', entry.target.offsetHeight + 'px');
+});
+function watchToolbar() {
+  toolbarObserver.disconnect?.();
+  const toolbar = $('content').querySelector('.pinned');
+  if (toolbar) toolbarObserver.observe(toolbar);
+}
+
 function renderTab(attributeQuery) {
   if (!detail) {
     $('content').textContent = loadFailed
@@ -370,6 +398,15 @@ async function openItem(id, tab = 'info', from, to) {
     if (request !== requestID) return;
     detail = data;
     events = makeEvents(data);
+    reports.clear();
+    resourceChanges.clear();
+    for (const [key, report] of Object.entries(data[5] || {})) {
+      const index = Number(key);
+      if (!patches[index] || report?.before?.build !== patches[index][1] || report.after?.build !== version(index)) continue;
+      if (!Object.hasOwn(reportStates, report.status) || !Array.isArray(report.files)) continue;
+      reports.set(index, report);
+      if (report.fleet && resourceChanged(report)) resourceChanges.add(index);
+    }
     if (resetKinds) {
       resetHistoryKinds();
       comparisonKind.clear();
@@ -378,11 +415,12 @@ async function openItem(id, tab = 'info', from, to) {
       events.findLast(
         (event) => event[1] === '图标文件' && event[3] && data[3].some((row) => row[0] === event[0]),
       ) ||
-      data[3].at(-1) ||
+      data[3].findLast((entry) => events.includes(entry)) ||
       events.at(-1);
-    b = to ?? recent?.[0] ?? latest;
-    a = from ?? (recent ? b - 1 : 0);
-    $('versions').textContent = new Set(events.map((entry) => entry[0])).size;
+    const recorded = new Set([...events.map(([index]) => index), ...resourceChanges]);
+    b = to ?? recent?.[0] ?? (reports.size ? Math.max(...reports.keys()) : latest);
+    a = from ?? (recent || reports.size ? b - 1 : 0);
+    $('versions').textContent = recorded.size;
     show(tab);
   } catch (error) {
     if (request !== requestID) return;
@@ -431,14 +469,16 @@ function info(attributeQuery = '') {
     </section>${values ? `<section><div class="sectionHead"><h3>${tr('基础信息', 'Basic information')}</h3></div><dl>${values}</dl></section>` : ''}</div>
     ${
       attributes.length
-        ? `<div class="sectionHead statsHead"><h3>${tr('Dogma 属性', 'Dogma attributes')} <small>${attributes.length}</small></h3><input type="search" id="attribute" placeholder="${find}" aria-label="${find}"></div>
+        ? `<div class="pinned"><div class="sectionHead statsHead"><h3>${tr('Dogma 属性', 'Dogma attributes')} <small>${attributes.length}</small></h3><input type="search" id="attribute" placeholder="${find}" aria-label="${find}"></div>
     <div class="stat headings"><span>${tr('属性名称', 'Attribute')}</span><span>ID</span><span title="${tr('未换算百分比或时间单位', 'Percentages and time units are unconverted')}">${tr('原始数值', 'Raw value')}</span></div>
-    <div id="dogma"></div>`
+    </div><div id="dogma"></div>`
         : ''
     }`;
+  watchToolbar();
   if (!attributes.length) return;
   const update = () => {
     const term = $('attribute').value.toLowerCase();
+    if ($('content').scrollTop > $('dogma').offsetTop) $('content').scrollTop = $('dogma').offsetTop - $('attribute').closest('.pinned').offsetHeight;
     $('dogma').innerHTML =
       attributes
         .filter(([id]) => (id + ' ' + labels[id].join(' ')).toLowerCase().includes(term))
@@ -446,7 +486,7 @@ function info(attributeQuery = '') {
           const [zh, en] = labels[id];
           return `<div class="stat"><span>${escapeText(primary(zh, en))} <small>${escapeText(secondary(zh, en))}</small></span><code>${id}</code><b>${fmt(value)}</b></div>`;
         })
-        .join('') || `<p>${tr('没有匹配的属性', 'No matching attributes')}</p>`;
+        .join('') || `<p class="empty">${tr('没有匹配的属性', 'No matching attributes')}</p>`;
   };
   $('attribute').value = attributeQuery;
   $('attribute').oninput = update;
@@ -470,7 +510,107 @@ function missingValue() {
 function expandLabel(field) {
   return field === '描述' ? tr('展开描述', 'Show description') : tr('展开全文', 'Show full text');
 }
-function valueCell(value, kind, field) {
+// Only explicit size queries need an online index. Keep one build's sizes.
+const pendingBuildIndexes = new Map();
+let lastBuildIndex;
+async function loadBuildIndex(buildNumber) {
+  const id = Number(buildNumber);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Invalid build');
+  if (lastBuildIndex?.id === id) return lastBuildIndex;
+  if (!pendingBuildIndexes.has(id)) {
+    const request = fetchBuildIndex(id).finally(() => pendingBuildIndexes.delete(id));
+    pendingBuildIndexes.set(id, request);
+  }
+  return pendingBuildIndexes.get(id);
+}
+async function fetchBuildIndex(id) {
+  const signal = AbortSignal.timeout(30000);
+  const read = async (path) => {
+    const response = await fetch('https://binaries.eveonline.com/' + path, { signal });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    return (await response.text()).toLowerCase();
+  };
+  const manifest = await read(`eveonline_${id}.txt`);
+  const entry = manifest.match(/^app:\/resfileindex\.txt,([^,\r\n]+),([a-f0-9]{32}),\d+(?:,\d+){0,3},?$/m);
+  if (!entry || !hashKey.test(entry[1]) || !entry[1].endsWith('_' + entry[2]))
+    throw new Error('Invalid resource manifest');
+  const index = await read(entry[1]);
+  const sizes = new Map();
+  // Paths may contain commas. Original bytes follow the MD5, before optional transfer size and flags.
+  const line = /^res:\/(.+),([^,\r\n]+),([a-f0-9]{32}),(\d+)(?:,\d+){0,2},?$/gm;
+  for (const [, , key, md5, raw] of index.matchAll(line)) {
+    if (!hashKey.test(key) || !key.endsWith('_' + md5)) continue;
+    const bytes = Number(raw);
+    if (!Number.isSafeInteger(bytes)) continue;
+    sizes.set(md5, bytes);
+  }
+  if (!sizes.size) throw new Error('Empty resource index');
+  lastBuildIndex = { id, sizes };
+  for (const label of document.querySelectorAll('.fileSize[data-md5]')) {
+    const { md5, sizeBuild } = label.dataset;
+    if (sizes.has(md5) || Number(sizeBuild) === id) label.outerHTML = fileSizeLabel(md5, sizeBuild);
+  }
+  return lastBuildIndex;
+}
+
+const sizeUnits = ['B', 'KiB', 'MiB', 'GiB'];
+const sizeNumbers = {
+  zh: new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }),
+  en: new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }),
+};
+function fileBytes(md5, index = lastBuildIndex) {
+  const bytes = window.archive.fileSizes?.[md5];
+  if (Number.isSafeInteger(bytes) && bytes >= 0) return bytes;
+  // Keep only sizes actually displayed across builds.
+  const found = index?.sizes.get(md5);
+  if (found !== undefined) (window.archive.fileSizes ??= {})[md5] = found;
+  return found;
+}
+function fileSizeLabel(md5, buildNumber, bytes = fileBytes(md5)) {
+  if (bytes === undefined) {
+    const id = Number(buildNumber);
+    if (lastBuildIndex?.id === id)
+      return `<small class="fileSize" data-md5="${md5}">${tr('未查到大小', 'Size not found')}</small>`;
+    if (Number.isSafeInteger(id) && id > 0)
+      return `<button type="button" class="fileSize" data-md5="${md5}" data-size-build="${id}" title="Build ${id}">${tr('查询大小', 'Check size')}</button>`;
+    return `<small class="fileSize" data-md5="${md5}">${tr('大小未知', 'Size unknown')}</small>`;
+  }
+  let size = bytes;
+  let unit = 0;
+  while (size >= 1024 && unit < sizeUnits.length - 1) {
+    size /= 1024;
+    unit++;
+  }
+  const number = sizeNumbers[language];
+  const exact = number.format(bytes) + tr(' 字节', bytes === 1 ? ' byte' : ' bytes');
+  return `<small class="fileSize" title="${exact}">${number.format(size)} ${sizeUnits[unit]}</small>`;
+}
+async function queryFileSize(button) {
+  const { md5, sizeBuild } = button.dataset;
+  button.disabled = true;
+  button.textContent = tr('查询中…', 'Checking…');
+  try {
+    if (fileBytes(md5) === undefined) fileBytes(md5, await loadBuildIndex(sizeBuild));
+    if (button.isConnected) button.outerHTML = fileSizeLabel(md5, sizeBuild);
+  } catch {
+    button.disabled = false;
+    button.textContent = tr('查询失败，重试', 'Failed · Retry');
+  }
+}
+function resourceLink(key, buildNumber, icon, bytes) {
+  const md5 = key.slice(-32);
+  // A matching archive row can reuse the size even when its report is collapsed.
+  if (Number.isSafeInteger(bytes) && bytes >= 0) (window.archive.fileSizes ??= {})[md5] = bytes;
+  const url = remote + key;
+  const image = icon && cached.includes(key) ? 'icons/' + md5 + '.png' : url;
+  const picture = icon
+    ? `<a class="historic" href="${url}" target="_blank" rel="noopener"><img alt="${tr('历史图标', 'Historical icon')}" loading="lazy" src="${image}"><small hidden>${tr('原图不可用', 'Original unavailable')}</small></a>`
+    : '';
+
+  return picture + fileSizeLabel(md5, buildNumber, bytes) +
+    `<a class="hash" href="${url}" target="_blank" rel="noopener" title="${key}">${md5} ↗</a>`;
+}
+function valueCell(value, kind, field, buildNumber) {
   if (value === '') return missingValue();
   // Translate only status markers generated by the importer, never archival text.
   if (kind === '物品' && field === '收录状态') {
@@ -481,17 +621,7 @@ function valueCell(value, kind, field) {
     if (value === '有') return tr(value, 'Present');
     if (value === '无') return tr(value, 'Absent');
   }
-  if (hashKey.test(value)) {
-    const md5 = value.split('_')[1];
-    const image = cached.includes(value) ? 'icons/' + md5 + '.png' : remote + value;
-    const icon = isIcon(kind)
-      ? `<div class="historic"><img alt="${tr('历史图标', 'Historical icon')}" loading="lazy" src="${image}"><small hidden>${tr('原图不可用', 'Original unavailable')}</small></div>`
-      : '';
-    return (
-      icon +
-      `<a class="hash" href="${remote + value}" target="_blank" rel="noopener" title="${value}">${md5.slice(0, 9)}…${md5.slice(-6)} ↗</a>`
-    );
-  }
+  if (hashKey.test(value)) return resourceLink(value, buildNumber, isIcon(kind));
   const text = escapeText(
     /^-?\d+(\.\d+)?$/.test(value) && !/id$/i.test(field) && Number.isSafeInteger(Number(value))
       ? fmt(Number(value))
@@ -603,7 +733,7 @@ function textDiff(old, next, field) {
     : `<div class="textDiff">${grid}</div>`;
 }
 
-function row([index, kind, field, old, next, cid, warning]) {
+function row([index, kind, field, old, next, cid, warning], covered = false) {
   const file = isFile(kind);
   const title = file ? field.split('/').at(-1) : fieldLabel(field);
   const rawField = archiveFields.has(field) ? title : field;
@@ -619,19 +749,22 @@ function row([index, kind, field, old, next, cid, warning]) {
     ? `<span class="delta ${delta < 0 ? 'down' : 'up'}">${delta > 0 ? '+' : ''}${fmt(delta)}</span>`
     : '';
   const text = (kind === '文本' || kind === '资料') && old !== next && !hashKey.test(old) && !hashKey.test(next);
+  const before = activeTab === 'compare' ? version(a) : patches[index][1];
+  const after = activeTab === 'compare' ? version(b) : patches[index][2];
   const values = text
     ? textDiff(old, next, field)
-    : `<div class="val">${valueCell(old, kind, field)}</div><div class="val new">${valueCell(next, kind, field)}${change}</div>`;
-  return `<div class="diffRow">
+    : `<div class="val">${valueCell(old, kind, field, before)}</div><div class="val new">${valueCell(next, kind, field, after)}${change}</div>`;
+  return `<div class="diffRow${covered ? ' covered' : ''}">
     <div class="field">${source(index, cid)}<b title="${escapeText(rawField)}">${escapeText(title)}</b>
+    ${file ? `<code class="fullPath" tabindex="0">${escapeText(field)}</code>` : ''}
     <small>${escapeText(kindLabel(kind))}${file ? tr(' · 路径关联', ' · Linked by path') : title !== rawField ? ' · ' + escapeText(rawField) : ''}</small>
     ${warning ? `<small class="warning">${tr('中间记录不连续', 'Gap in intermediate records')}</small>` : ''}</div>
     ${values}</div>`;
 }
 function association() {
   return `<p class="muted note">${tr(
-    `文件按 Build ${pathBuild} 的默认外观路径关联，旧版实际引用可能不同。哈希为归档记录的 MD5。`,
-    `Files are linked by default appearance paths from Build ${pathBuild}. Older builds may have used different paths. Hashes are MD5 values from the archive.`,
+    '文件行按路径关联，旧值可能来自上次观测。哈希为 MD5，路径相同不能证明该版本实际使用了此文件。',
+    'File rows are linked by path. Earlier MD5 values may come from the last observation. A matching path alone does not establish use in that build.',
   )}</p>`;
 }
 function resetHistoryKinds() {
@@ -651,11 +784,13 @@ function renderKindFilters(container, kinds, selectedKinds, onChange, showCounts
   container.classList.add('kindFilters');
   container.setAttribute('role', 'group');
   container.setAttribute('aria-label', tr('按变更类型筛选（可多选）', 'Filter by change type (select one or more)'));
-  container.innerHTML = ['', ...options, ...unknown]
+  container.innerHTML = `<small>${tr('多选', 'Multi-select')}</small>` + ['', ...options, ...unknown]
     .map((kind) => {
       const key = escapeText(kind);
-      const label = kind ? kindLabel(kind) : tr('全部', 'All');
-      const count = showCounts ? ` <b>${fmt(kind ? counts.get(kind) : kinds.length)}</b>` : '';
+      const all = counts.has('全部已采集') ? tr('全部变更', 'All changes') : tr('全部', 'All');
+      const label = kind ? kindLabel(kind) : all;
+      const count = kind === '全部已采集' ? ` <b>${fmt(reports.size)}</b>`
+        : showCounts ? ` <b>${fmt(kind ? counts.get(kind) : kinds.length)}</b>` : '';
       return `<button type="button" value="${key}"><span class="kindTag" data-kind="${key}">${escapeText(label)}${count}</span></button>`;
     })
     .join('');
@@ -678,6 +813,270 @@ function renderKindFilters(container, kinds, selectedKinds, onChange, showCounts
   }
 }
 
+function isIconChange([, kind, field, old, next]) {
+  if (old === next) return false;
+  if (kind === '图标文件') return hashKey.test(old) && hashKey.test(next) && old.slice(-32) !== next.slice(-32);
+  return kind === '图标' && field.toLowerCase() === 'iconid' && Boolean(old && next);
+}
+
+const reportStates = {
+  pending: ['待采集', 'Pending'],
+  ok: ['解析完整', 'Complete'],
+  partial: ['部分解析', 'Partial'],
+  unavailable: ['历史数据不可用', 'Unavailable'],
+  not_applicable: ['不适用', 'Not applicable'],
+};
+const fileStates = {
+  changed: ['变化', 'Changed'],
+  added: ['新增', 'Added'],
+  removed: ['移除', 'Removed'],
+  unknown: ['未确认', 'Unconfirmed'],
+  same: ['未变', 'Unchanged'],
+};
+
+function protectedBuilds(report) {
+  if (report?.fleet !== true || report.status !== 'unavailable' || !Array.isArray(report.protectedBuilds)) return [];
+  return [...new Set(report.protectedBuilds)].filter((build) =>
+    Number.isSafeInteger(build) && (build === report.before.build || build === report.after.build));
+}
+
+function protectedTag(builds) {
+  return `<span class="kindTag" data-state="protected">${tr('官方索引受保护', 'Official index protected')} · ${builds.map((build) => 'Build ' + build).join(' / ')}</span>`;
+}
+
+function fileState([, old, next], report) {
+  if (protectedBuilds(report).length) return 'unknown';
+  if (report.fleet && (report.before.present == null || report.after.present == null)) return 'unknown';
+  if (hashKey.test(old) && hashKey.test(next)) return old.slice(-32) === next.slice(-32) ? 'same' : 'changed';
+  if (report.status === 'ok') {
+    if (old === null && hashKey.test(next)) return 'added';
+    if (next === null && hashKey.test(old)) return 'removed';
+  }
+  return 'unknown';
+}
+
+function resourceChanged(report) {
+  if (protectedBuilds(report).length) return false;
+  const { before, after } = report;
+  if (before.present == null || after.present == null) return false;
+  if (report.files.some((file) => ['added', 'removed', 'changed'].includes(fileState(file, report)))) return true;
+  if (!before.present || !after.present) return false;
+  if (report.status === 'ok' && before.materialSetID !== after.materialSetID) return true;
+  return ['dna', 'materialSetID', 'graphicID', 'iconPath'].some((key) =>
+    before[key] != null && after[key] != null && before[key] !== after[key]) ||
+    (hashKey.test(before.icon) && hashKey.test(after.icon) && before.icon.slice(-32) !== after.icon.slice(-32));
+}
+
+function fileCategory(path) {
+  if (/\.(gr2|wbg|obj)$/.test(path)) return kindLabel('模型');
+  if (/\.(dds|png|tga|jpg|cube)$/.test(path)) return kindLabel('贴图');
+  if (path.endsWith('.black')) return 'BLACK';
+  return tr('其他', 'Other');
+}
+
+// The patch index disambiguates repeated builds. Never join observations across a gap.
+function patchReport(index) {
+  const report = reports.get(index);
+  if (!report) return;
+  if (activeTab !== 'compare' || a < b) return report;
+  return {
+    ...report,
+    before: report.after,
+    after: report.before,
+    files: report.files.map(([path, old, next, left, right, origin]) => [path, next, old, right, left, origin]),
+  };
+}
+
+function downloadReport(index, report) {
+  const typeID = selected[0];
+  const data = {
+    typeID, patchIndex: index, patch: patches[index], ...report,
+    files: report.files.map((file) => {
+      const [path, old, next, left, right, source] = file;
+      const resource = (key, bytes) => hashKey.test(key)
+        ? { key, md5: key.slice(-32), bytes, url: remote + key }
+        : null;
+      return { path, source, change: fileState(file, report), before: resource(old, left), after: resource(next, right) };
+    }),
+  };
+  const link = document.createElement('a');
+  link.download = `eve-${typeID}-${index}-${report.before.build}-${report.after.build}.json`;
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+  link.href = URL.createObjectURL(blob);
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function fileLabel(path) {
+  return `<strong class="fileName">${escapeText(path.split('/').at(-1))}</strong>
+    <span class="fullPath" tabindex="0" title="${escapeText(path)}">${escapeText(path)}</span>`;
+}
+
+function appearanceSide(side, label, status, showPath, archiveIcon) {
+  const { build, icon, graphicID, iconID, dna, materialSetID, verified } = side;
+  if (side.present === false || side.present === null) {
+    const message = side.present === false
+      ? tr('该版类型表未收录此船', 'Ship absent from this build’s type table')
+      : tr('同版类型数据缺失，收录情况未知', 'Build type data missing, ship presence unknown');
+    return `<div class="lookSide"><b>${label} · Build ${build}</b><p class="presence" data-present="${side.present}">${message}</p></div>`;
+  }
+  const fallback = !icon && archiveIcon;
+  const evidence = fallback
+    ? tr('仅有归档图标，关联未核实', 'Archive icon only, association unverified')
+    : verified
+    ? tr('同版类型表与图标索引已核实', 'Icon verified against build type and resource data')
+    : tr('图标关联未核实', 'Icon association unverified');
+  const picture = fallback ? resourceLink(archiveIcon, build, true)
+    : hashKey.test(icon) ? resourceLink(icon, build, true, side.iconBytes ?? undefined) : missingValue();
+  const material = materialSetID != null
+    ? `<span class="kindTag">${tr('材料集覆盖', 'Material override')} #${escapeText(materialSetID)}</span>`
+    : status === 'ok' ? `<small>${tr('无材料集覆盖', 'No material override')}</small>` : '';
+  return `<div class="lookSide${fallback || hashKey.test(icon) ? ' withIcon' : ''}">
+    <b>${label} · Build ${build}</b>
+    <div class="dna">${tr('默认 DNA', 'Default DNA')} <code>${escapeText(dna) || tr('未记录', 'Not recorded')}</code></div>
+    <div class="lookIcon">${side.present && !icon && !fallback ? tr('图标数据缺失', 'Icon data missing') : picture}</div>
+    ${showPath && side.iconPath ? `<code class="iconPath">${fileLabel(side.iconPath)}</code>` : ''}
+    <small class="evidence ${verified && !fallback ? 'up' : 'uncertain'}">${side.present ? tr('同版已收录 · ', 'Ship listed · ') : ''}${evidence}</small>
+    <div class="ids">${fieldLabel('graphicID')} <code>${escapeText(graphicID ?? '—')}</code>
+      ${iconID != null ? ` · ${fieldLabel('iconID')} <code>${escapeText(iconID)}</code>` : ''}</div>
+    ${material}
+  </div>`;
+}
+
+function renderResources(panel, report) {
+  const protectedIDs = protectedBuilds(report);
+  const counts = new Map();
+  const categories = new Map();
+  const changes = [], same = [];
+  for (const file of report.files) {
+    const [path, old, next, left, right, source] = file;
+    const state = fileState(file, report);
+    const category = fileCategory(path);
+    counts.set(state, (counts.get(state) || 0) + 1);
+    categories.set(category, (categories.get(category) || 0) + 1);
+    const cell = (key, bytes, side) => {
+      if (protectedIDs.includes(side.build)) return tr('官方索引受保护', 'Official index protected');
+      if (side.present === false) return tr('未收录此船', 'Ship absent');
+      if (side.present === null) return tr('数据缺失', 'Missing data');
+      if (!hashKey.test(key)) return state === 'unknown' ? localized(fileStates.unknown) : '—';
+      return resourceLink(key, side.build, false, bytes ?? undefined);
+    };
+    const list = state === 'same' ? same : changes;
+    list.push(`<li><div><span class="kindTag" data-state="${state}">${localized(fileStates[state])}</span>
+      ${fileLabel(path)}<small>${category} · ${escapeText(source)}</small></div>
+      <div>${cell(old, left, report.before)}</div><div>${cell(next, right, report.after)}</div></li>`);
+  }
+  const summary = Object.keys(fileStates).filter((key) => counts.has(key))
+    .map((key) => `<span class="kindTag" data-state="${key}">${localized(fileStates[key])} <b>${counts.get(key)}</b></span>`);
+  panel.innerHTML = `<div class="lookBar"><b>${tr('资源', 'Resources')} · ${report.files.length}</b>${summary.join('')}
+    ${[...categories].map(([name, count]) => `<small>${name} ${count}</small>`).join('')}</div>
+    <div class="resourceHead"><span>${tr('文件与来源', 'File and source')}</span><span>Build ${report.before.build} · ${tr('大小', 'Size')} / MD5</span><span>Build ${report.after.build} · ${tr('大小', 'Size')} / MD5</span></div>
+    ${changes.length ? `<ul>${changes.join('')}</ul>` : ''}
+    ${same.length ? `<details class="unchanged"><summary>${tr('未变资源', 'Unchanged resources')} (${same.length})</summary><ul>${same.join('')}</ul></details>` : ''}`;
+}
+
+function appearance(index, report, iconRow) {
+  const protectedIDs = protectedBuilds(report);
+  const comparing = activeTab === 'compare';
+  if (protectedIDs.length) {
+    const sides = [report.before, report.after];
+    const hasEvidence = sides.some((side) => !protectedIDs.includes(side.build) && typeof side.present === 'boolean');
+    // The first warning describes the protected index. The rest belong to the self-comparison.
+    const diagnostics = report.sideStatus ? report.warnings?.slice(1) : null;
+    const labels = comparing ? ['A', 'B'] : [tr('变更前', 'Before'), tr('变更后', 'After')];
+    const renderSide = (side, i) => protectedIDs.includes(side.build)
+      ? `<div class="lookSide"><b>${labels[i]} · Build ${side.build}</b>
+          <p class="presence uncertain">${tr('官方索引受保护，收录情况未知', 'Official index protected. Ship presence unknown.')}</p></div>`
+      : appearanceSide(side, labels[i], report.sideStatus ?? report.status, true);
+    return `<details open class="appearance" data-index="${index}">
+      <summary>${tr('默认外观与资源对比', 'Default appearance and resources')} ${protectedTag(protectedIDs)}</summary>
+      <div class="lookBody">
+        ${hasEvidence ? `<div class="lookSides">${sides.map(renderSide).join('')}</div>` : ''}
+        ${report.files.length ? '<div class="lookResources"></div>' : ''}
+        <div class="lookBar">
+          <span>${tr('无法比较这两个版本的默认外观和资源。', 'Default appearance and resources cannot be compared across these builds.')}
+            ${hasEvidence ? tr('单侧资料仅适用于该版本。', 'Single-build data applies only to that build.') : ''}</span>
+          <button type="button" data-export="${index}">${tr('导出 JSON', 'Export JSON')}</button>
+        </div>
+        ${diagnostics?.length ? `<div class="uncertain">${tr('单侧解析诊断', 'Single-build diagnostics')}
+          ${diagnostics.map((warning) => `<p>${escapeText(warning)}</p>`).join('')}</div>` : ''}
+      </div></details>`;
+  }
+  const status = report?.status ?? 'pending';
+  const notes = {
+    pending: tr('仅有归档变更记录，该补丁尚未采集默认外观。', 'Only archive changes are available. Default appearance data is pending for this patch.'),
+    ok: tr('按两侧 Build 的默认 DNA 与资源索引比对。文件变化不代表图标发生变化。', 'Compared using each build’s default DNA and resource index. File changes do not imply an icon change.'),
+    partial: tr('仅部分资料可核实。所列路径不能确认全部引用，缺失项不能判定为新增或移除。', 'Resource references are only partially verified. Missing entries cannot establish additions or removals.'),
+    unavailable: tr('缺少两侧历史图形依据，无法确认默认外观或资源引用。', 'Historical graphics evidence is unavailable for both builds. Default appearance and resource use are unconfirmed.'),
+    not_applicable: tr('此版本对不适用默认外观比对。', 'Default appearance comparison does not apply to this pair.'),
+  };
+  const before = report?.before ?? { build: patches[index][1] };
+  const after = report?.after ?? { build: version(index) };
+  const commonPath = before.iconPath && before.iconPath === after.iconPath ? before.iconPath : '';
+  const archivedPath = iconRow ? 'res:/' + iconRow[2].replace(/^res:\//i, '') : '';
+  const warnings = report?.warnings || [];
+  const sameIcon = report?.fleet && before.present && after.present && hashKey.test(before.icon) &&
+    hashKey.test(after.icon) && before.icon.slice(-32) === after.icon.slice(-32);
+  return `<details open class="appearance" data-index="${index}">
+    <summary>${tr('默认外观与资源对比', 'Default appearance and resources')}
+      <span class="kindTag" data-state="${status}">${localized(reportStates[status])}</span>
+      ${sameIcon ? `<span class="kindTag">${tr('图标内容未变', 'Icon content unchanged')}</span>` : ''}</summary>
+    <div class="lookBody">
+      <div class="lookSides">${appearanceSide(before, comparing ? 'A' : tr('变更前', 'Before'), status, !commonPath, iconRow?.[3])}
+        ${appearanceSide(after, comparing ? 'B' : tr('变更后', 'After'), status, !commonPath, iconRow?.[4])}</div>
+      ${commonPath && commonPath !== archivedPath ? `<code class="iconPath">${fileLabel(commonPath)}</code>` : ''}
+      ${iconRow ? `<code class="iconPath">${source(index, iconRow[5])} ${tr('归档路径', 'Archive path')} · ${fileLabel(archivedPath)}</code>` : ''}
+      ${report?.files.length ? '<div class="lookResources"></div>' : ''}
+      <div class="lookBar"><span>${notes[status]}</span>${report ? `<button type="button" data-export="${index}">${tr('导出 JSON', 'Export JSON')}</button>` : ''}</div>
+      ${warnings.length ? `<div class="uncertain">${tr('解析诊断', 'Diagnostics')} · ${patches[index][1]} → ${version(index)}
+        ${warnings.map((warning) => `<p>${escapeText(warning)}</p>`).join('')}</div>` : ''}
+    </div></details>`;
+}
+
+function changeTable(entries, index, showReport = true) {
+  const comparing = activeTab === 'compare';
+  const before = comparing ? 'A　Build ' + version(a) : tr('变更前', 'Before');
+  const after = comparing ? 'B　Build ' + version(b) : tr('变更后', 'After');
+  let panel = '', covered;
+  if (index != null && showReport) {
+    const report = patchReport(index);
+    if (report || (!comparing && entries.some(isIconChange))) {
+      const icons = entries.filter((entry) => entry[1] === '图标文件' && isIconChange(entry));
+      // Only fill an absent picture from an unambiguous, compatible patch observation.
+      // Export the collector's evidence unchanged, including any null icon.
+      covered = icons.find(([, , path, old, next, , gap]) => {
+        if (gap) return false;
+        const matches = (side, key) => {
+          if (report?.fleet) return side.present === true && side.icon === key;
+          if (side?.icon) return side.icon === key;
+          return icons.length === 1 && (!side?.iconPath || side.iconPath === 'res:/' + path.replace(/^res:\//i, ''));
+        };
+        return matches(report?.before, old) && matches(report?.after, next);
+      });
+      panel = appearance(index, report, covered);
+    }
+  }
+  if (!entries.length) return panel;
+  return panel + `<div class="diffRow headings${covered && entries.length === 1 ? ' covered' : ''}">
+    <span>${tr('变更项', 'Field')}</span><span>${before}</span><span>${after}</span></div>` +
+    entries.map((entry) => row(entry, entry === covered)).join('');
+}
+
+// Populate long lists only on demand. Parent records and text diffs toggle independently.
+function fillAppearance(target) {
+  const panel = target.querySelector('.lookResources');
+  if (panel && !panel.hasChildNodes()) renderResources(panel, patchReport(Number(target.dataset.index)));
+}
+$('content').addEventListener('toggle', ({ target }) => {
+  if (!target.open || !target.isConnected) return;
+  if (target.matches('.record')) {
+    const panel = target.querySelector('.appearance[open]');
+    if (panel) fillAppearance(panel);
+  } else if (target.matches('.appearance') && !target.closest('.record:not([open])')) {
+    fillAppearance(target);
+  }
+}, true);
+
 function historyView() {
   const grouped = new Map();
   for (const entry of events) {
@@ -685,10 +1084,16 @@ function historyView() {
     if (!grouped.has(index)) grouped.set(index, []);
     grouped.get(index).push(entry);
   }
-  const builds = [...grouped].reverse();
+  // Keep patch evidence separate from archive events and range aggregation.
+  const fleet = [...reports.values()].some((report) => report.fleet);
+  for (const index of reports.keys()) if (fleet && !grouped.has(index)) grouped.set(index, []);
+  const builds = [...grouped].sort(([left], [right]) => right - left);
   const renderBuild = ([index, entries], position) => {
     const counts = new Map();
     for (const [, kind] of entries) counts.set(kind, (counts.get(kind) || 0) + 1);
+    const report = reports.get(index);
+    const protectedIDs = protectedBuilds(report);
+    if (report?.fleet && !protectedIDs.length) counts.set(resourceChanges.has(index) ? '资源变化' : '资源对比', 1);
     const tags = [...counts]
       .map(
         ([kind, count]) =>
@@ -696,27 +1101,37 @@ function historyView() {
       )
       .join('');
     return `<details class="record" data-index="${index}" ${position === 0 ? 'open' : ''}><summary>
-      <time>${day(index)}</time><b>Build ${version(index)}</b><span class="kindTags">${tags}</span></summary>
+      <time>${day(index)}</time><b>${version(index)}</b><span class="kindTags">${protectedIDs.length ? protectedTag(protectedIDs) : ''}${tags}</span></summary>
       <div class="origin">${patches[index][1]} → ${version(index)}　${patches[index][0].slice(11)} UTC　${source(index, '', tr('原文 ↗', 'Source ↗'))}
       <div><button data-start="${index}">${tr('与最新版本对比', 'Compare with latest')}</button><button data-patch="${index}">${tr('与前版对比 →', 'Compare with previous →')}</button></div></div>
-      <div class="diffRow headings"><span>${tr('变更项', 'Field')}</span><span>${tr('变更前', 'Before')}</span><span>${tr('变更后', 'After')}</span></div>
-      ${entries.map(row).join('')}</details>`;
+      ${changeTable(entries, index)}</details>`;
   };
   $('content').innerHTML =
-    `<div class="sectionHead historyHead"><h3 id="historyCount" aria-live="polite"></h3><div id="historyFilters"></div></div>
+    `<div class="pinned"><div class="sectionHead historyHead"><h3 id="historyCount" aria-live="polite"></h3><div id="historyFilters"></div></div>
+    <div class="historyColumns"><span>${tr('日期', 'Date')} · UTC</span><span>Build</span><span>${tr('变更类型 · 条目数', 'Change type · Entries')}</span></div></div>
     <div id="historyRecords"></div>`;
   const update = () => {
-    const visible = historyKind.size
-      ? builds.filter(([, entries]) => entries.some(([, kind]) => historyKind.has(kind)))
-      : builds;
+    const visible = builds.filter(([index, entries]) => {
+      if (!historyKind.size) return entries.length || resourceChanges.has(index);
+      return (historyKind.has('全部已采集') && reports.has(index)) ||
+        (historyKind.has('资源变化') && resourceChanges.has(index)) ||
+        entries.some(([, kind]) => historyKind.has(kind));
+    });
+    $('content').scrollTop = 0;
     const count = fmt(visible.length);
     $('historyCount').textContent = tr(`${count} 个版本`, `${count} ${visible.length === 1 ? 'version' : 'versions'}`);
     const hasFiles = visible.some(([, entries]) => entries.some(([, kind]) => isFile(kind)));
     $('historyRecords').innerHTML = visible.length
       ? visible.map(renderBuild).join('') + (hasFiles ? association() : '')
-      : `<p class="empty">${tr('Hoboleaks 未收录此范围的变更。', 'Hoboleaks has no recorded changes in this range.')}</p>`;
+      : `<p class="empty">${fleet
+        ? tr('没有已确认的变更。选择“全部已采集”查看各版本的资源对比。', 'No confirmed changes. Select All collected builds to view resource comparisons.')
+        : tr('Hoboleaks 未收录此范围的变更。', 'Hoboleaks has no recorded changes in this range.')}</p>`;
   };
-  renderKindFilters($('historyFilters'), events.map(([, kind]) => kind), historyKind, update);
+  watchToolbar();
+  const kinds = events.map(([, kind]) => kind);
+  if (resourceChanges.size) kinds.push('资源变化');
+  if (fleet) kinds.push('全部已采集');
+  renderKindFilters($('historyFilters'), kinds, historyKind, update);
   update();
 }
 
@@ -751,6 +1166,10 @@ function renderChoices() {
     .replace(/^build\s*/, '')
     .replaceAll('/', '-');
   const related = new Set([a, b, latest, ...events.flatMap(([index]) => [index, index - 1])]);
+  for (const index of reports.keys()) {
+    related.add(index);
+    if (!gaps.includes(index)) related.add(index - 1);
+  }
   const options = allVersions.filter(
     (index) =>
       (!$('related').checked || related.has(index)) &&
@@ -807,10 +1226,13 @@ function compare() {
   const net = rows.filter((entry) => entry[3] !== entry[4] || entry[6]);
   const days = Math.abs(Date.parse(day(a)) - Date.parse(day(b))) / 86400000;
   const gap = gaps.find((index) => index > Math.min(a, b) && index <= Math.max(a, b));
+  const patchIndex = Math.abs(a - b) === 1 && gap === undefined ? Math.max(a, b) : null;
+  const report = reports.get(patchIndex);
+  const resourceKind = report?.fleet ? (resourceChanges.has(patchIndex) ? '资源变化' : '资源对比') : null;
   const last = events.at(-1)?.[0];
   const swap = tr('交换版本', 'Swap builds');
   const distance = `<b>${fmt(days)}</b>`;
-  $('content').innerHTML = `<div class="compareTools">
+  $('content').innerHTML = `<div class="compareTools pinned">
     <div class="picker">${selector('a', a)}<button id="swap" title="${swap}" aria-label="${swap}"><svg viewBox="0 0 20 20"><path d="M2 6h15l-4-4M18 14H3l4 4"/></svg></button>${selector('b', b)}
     <div class="range">${Number.isFinite(days) ? tr(`相隔 ${distance} 天`, `${distance} ${days === 1 ? 'day' : 'days'} apart`) : ''}<small>UTC</small></div></div>
     <div class="chips"><div id="compareFilters"></div>${last != null ? `<button class="jump" data-patch="${last}" title="${day(last)} · Build ${version(last)}">${tr('最近变更', 'Latest change')} →</button>` : ''}</div>
@@ -820,23 +1242,27 @@ function compare() {
     )}</p>`}
     </div><div id="compareRows"></div>`;
   const update = () => {
+    $('content').scrollTop = 0;
     const visible = comparisonKind.size ? net.filter(([, kind]) => comparisonKind.has(kind)) : net;
+    const showReport = report && (!comparisonKind.size || comparisonKind.has(resourceKind) || visible.some(isIconChange));
     $('compareRows').innerHTML = `${
       a === b
         ? `<p class="empty">${tr('两侧为同一版本，请选择另一个版本。', 'Both sides show the same build. Choose a different build.')}</p>`
-        : visible.length
-          ? `<div class="diffRow headings"><span>${tr('变更项', 'Field')}</span><span>A　Build ${version(a)}</span><span>B　Build ${version(b)}</span></div>
-      ${visible.map(row).join('')}`
+        : visible.length || showReport
+          ? changeTable(visible, patchIndex, Boolean(showReport))
           : `<p class="empty">${tr('所选区间未发现可确认的净变化。归档可能不完整。', 'No net changes could be confirmed for this range. The archive may be incomplete.')}</p>`
     }
-    ${restored.length && !comparisonKind.size ? `<details class="record"><summary>${tr('已恢复原值的字段', 'Fields restored to their original values')} (${restored.length})</summary>${restored.map(row).join('')}</details>` : ''}
+    ${restored.length && !comparisonKind.size ? `<details class="record"><summary>${tr('已恢复原值的字段', 'Fields restored to their original values')} (${restored.length})</summary>${restored.map((entry) => row(entry)).join('')}</details>` : ''}
     ${visible.some((entry) => isFile(entry[1])) ? association() : ''}
     <p class="muted note">${tr(
       '按区间内首次旧值和末次新值汇总。点击 ↗ 查看末次记录。未出现的字段不代表已确认相同。',
       'Each field shows the first old value and the last new value in the range. Select ↗ to see the last record. Omitted fields may also have changed.',
     )}</p>`;
   };
-  renderKindFilters($('compareFilters'), net.map(([, kind]) => kind), comparisonKind, update, true);
+  watchToolbar();
+  const kinds = net.map(([, kind]) => kind);
+  if (resourceKind) kinds.push(resourceKind);
+  renderKindFilters($('compareFilters'), kinds, comparisonKind, update, true);
   update();
   $('a').onclick = () => pickVersion('a');
   $('b').onclick = () => pickVersion('b');
@@ -869,8 +1295,8 @@ function translateUI() {
   $('versionQuery').placeholder = tr('输入 Build 或日期，如 2025-11', 'Build or date, e.g. 2025-11');
   $('versionQuery').setAttribute('aria-label', tr('查找版本', 'Find a build'));
   $('scope').textContent = tr(
-    `${fmt(patches.length)} 组补丁对比　·　${fmt(current)} 个当前物品　·　${fmt(items.length - current)} 个仅历史物品　·　当前 Build ${build}　·　外观路径 Build ${pathBuild}`,
-    `${fmt(patches.length)} patch comparisons · ${fmt(current)} current items · ${fmt(items.length - current)} historical-only items · Current build ${build} · Appearance paths from build ${pathBuild}`,
+    `${fmt(patches.length)} 组补丁对比　·　${fmt(current)} 个当前物品　·　${fmt(items.length - current)} 个仅历史物品　·　当前 Build ${build}`,
+    `${fmt(patches.length)} patch comparisons · ${fmt(current)} current items · ${fmt(items.length - current)} historical-only items · Current build ${build}`,
   );
   sortCatalog();
 }
@@ -886,13 +1312,19 @@ $('language').onclick = () => {
   const scroll = content.scrollTop;
   const attributeQuery = $('attribute')?.value;
   // Language never changes the order of records or nested text differences.
-  const open = Array.from(content.querySelectorAll('details'), (node) => node.open);
+  const selectors = 'details:not(.unchanged)';
+  const open = Array.from(content.querySelectorAll(selectors), (node) => node.open);
+  const unchanged = new Set(Array.from(content.querySelectorAll('.unchanged[open]'), (node) => node.closest('.appearance').dataset.index));
   translateUI();
   filter(false, true);
   renderHero();
   renderTab(attributeQuery);
-  content.querySelectorAll('details').forEach((node, index) => {
+  content.querySelectorAll(selectors).forEach((node, index) => {
     node.open = open[index];
+    if (!node.matches('.appearance')) return;
+    const expanded = unchanged.has(node.dataset.index);
+    if (expanded || (node.open && !node.closest('.record:not([open])'))) fillAppearance(node);
+    if (expanded) node.querySelector('.unchanged').open = true;
   });
   content.scrollTop = scroll;
   if ($('versionsDialog').open) {
@@ -995,6 +1427,11 @@ document.addEventListener(
 document.addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;
+  if (button.dataset.sizeBuild) return queryFileSize(button);
+  if (button.dataset.export) {
+    const index = Number(button.dataset.export);
+    return downloadReport(index, patchReport(index));
+  }
   const { id, tab, patch, start } = button.dataset;
   if (button.dataset.key) toggleBranch(button);
   if (id) choose(+id);
